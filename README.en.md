@@ -86,6 +86,16 @@ Clearing local data leaves the server account, other devices, server messages an
 | [`internal/config/`](internal/config/) | Environment and account configuration |
 | [`internal/service/`](internal/service/) | Login, messaging and synchronization |
 
+## Releases
+
+Push a new stable `vMAJOR.MINOR.PATCH` tag to publish a [GitHub Release](https://github.com/kerynex/kerynex-cli/releases) after the [workflow](.github/workflows/verify.yml) passes. Archives cover macOS, Linux and Windows on x86_64 and ARM64. The website installers and `kerynex-cli update` use the same `cli.json` manifest.
+
+Check the downloaded file against `SHA256SUMS` or verify its build provenance with the GitHub CLI.
+
+```sh
+gh attestation verify ./FILE --repo kerynex/kerynex-cli
+```
+
 ## Community
 
 Project policies and issue forms are in Simplified Chinese.

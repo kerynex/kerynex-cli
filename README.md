@@ -86,6 +86,16 @@ go test ./...
 | [`internal/config/`](internal/config/) | 环境与账号配置 |
 | [`internal/service/`](internal/service/) | 登录、消息与同步逻辑 |
 
+## 版本发布
+
+维护者推送新的稳定标签 `vMAJOR.MINOR.PATCH` 后，[工作流](.github/workflows/verify.yml)会在检查通过后创建 [GitHub Release](https://github.com/kerynex/kerynex-cli/releases)。发布 macOS、Linux 和 Windows 的 x86_64 与 ARM64 压缩包。官网安装脚本和 `kerynex-cli update` 使用同一份 `cli.json` 清单。
+
+下载后可对照 `SHA256SUMS` 检查文件，或用下面的命令验证构建来源。
+
+```sh
+gh attestation verify ./FILE --repo kerynex/kerynex-cli
+```
+
 ## 参与项目
 
 [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全报告](SECURITY.md)
