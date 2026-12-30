@@ -1,0 +1,99 @@
+<p align="center">
+  <img src=".github/kerynex.svg" width="88" height="88" alt="Kerynex">
+</p>
+
+<h1 align="center">Kerynex CLI</h1>
+
+<p align="center">在终端里登录、收发消息，按服务环境切换账号。可以把本地测试和远程服务的会话分开保存。</p>
+
+<p align="center">简体中文 · <a href="README.en.md">English</a></p>
+
+[快速开始](#快速开始) · [连接服务](#连接服务) · [源码导览](#源码导览) · [贡献指南](CONTRIBUTING.md)
+
+## 快速开始
+
+**开发环境** · Go 1.26.2+
+
+依赖版本由 `go.mod` 指定。跨仓库开发时，将依赖仓库放在同级目录，在当前仓库创建本地工作区。已有工作区只需执行对应的 `go work edit` 命令。工作区文件不提交。
+
+```sh
+go work init .
+go work edit -replace=github.com/kerynex/kerynex-proto=../kerynex-proto
+```
+
+在当前仓库执行以下命令。
+
+```sh
+mkdir -p bin
+go build -o bin/kerynex-cli .
+./bin/kerynex-cli --help
+go test ./...
+```
+
+看到帮助页即表示客户端可以启动。登录和收发消息需要可访问的服务端与网关。
+
+## 连接服务
+
+首次运行默认连接 `https://kerynex.codectn.com`。使用 `./bin/kerynex-cli --login` 打开登录界面。可使用邮箱和密码登录。服务开启邮件验证后，也可用邮箱验证码注册、登录或找回密码。已保存的环境优先。下面演示如何额外保存一个名为 `local` 的环境，并只在本次启动时选择它。
+
+```sh
+./bin/kerynex-cli env create local --server http://localhost:8080
+./bin/kerynex-cli env list
+./bin/kerynex-cli --env local --login
+```
+
+环境只需创建一次。使用 `env use local` 持久切换，使用 `account list` 查看已登记的本地账号。远程服务请使用 HTTPS 地址。
+
+以下命令在 `bin/kerynex-cli` 后使用。
+
+| 操作 | 命令或参数 |
+| --- | --- |
+| 查看指定环境的账号 | `--env local account list` |
+| 仅本次使用指定账号 | `--account <identity>` |
+| 跳过自动登录 | `--login` |
+
+已有登录会话时，如果启动时服务暂不可用，客户端会自动重试获取连接地址。服务恢复后会重新连接并同步离线期间的消息。
+
+## 邮箱登录与附件
+
+服务开启邮箱验证码后，在登录界面选择验证码并输入邮箱收到的六位数字。聊天输入框支持 `/file 本地文件路径` 和 `/download 文件ID`。文件路径可包含空格。下载时会创建新文件，实际保存路径显示在状态栏。单文件上限 100 MiB。上传方式由服务端指定。
+
+下载遇到连接中断、限流或临时网关故障时，客户端会使用原链接从头重试，最多再试 3 次。只有在首分钟内、签名有效期还剩两秒以上时才会发起重试。若链接已过期，请重新运行 `/download 文件ID`。大文件重试会再次消耗流量。
+
+上传遇到 429 时自动退避。若签名要求禁止覆盖，连接中断、408、502、503 或 504 也可触发最多 3 次重试。每次都使用原链接从头上传，所有重试合计最多 8 次，仅在首分钟且签名还剩两秒以上时发起。存储报告冲突时不会自动确认或发送消息。
+
+## 登录设备
+
+在会话列表按 `p` 进入个人资料，再按 `d` 查看登录设备。用 `j`、`k` 选择其他设备，按 `x` 后用 `y` 确认移除，或按 `n` 取消。`r` 刷新列表，`Esc` 返回。
+
+## 本地数据
+
+默认配置位于 `~/.kerynex/config.yaml`，可通过 `--config` 指定其他文件。账号数据保存在 `~/.kerynex/servers/<scope>/accounts/user_<id>/`。目录按环境名、服务地址和用户编号隔离。排查问题时先核对活动环境和服务地址，请勿上传整个数据目录。
+
+退出登录会移除本机的会话凭据。已缓存的消息、下载文件和账号信息可能继续保留。要清理本地数据，请先关闭同一环境和服务地址下的所有 CLI 窗口，再运行 `kerynex-cli cache list` 核对账号。请先备份需要保留的下载文件。
+
+- `kerynex-cli cache clear user_123` 仅清理指定账号。请将示例替换为列表中的账号标识。省略标识时只清理当前账号，不会自动改选其他账号。
+- `kerynex-cli cache clear --all` 清理该环境和服务地址下的所有账号及日志。仅需删除日志时使用 `kerynex-cli log clear`。
+
+清理不会注销服务端账号、撤销其他设备、删除服务器消息或清除另存到其他目录的文件。需撤销设备时请先在登录设备列表中操作。
+
+## 源码导览
+
+| 路径 | 用途 |
+| --- | --- |
+| [`cmd/`](cmd/) | 环境、账号、缓存和日志命令 |
+| [`internal/ui/`](internal/ui/) | 终端视图和交互 |
+| [`internal/config/`](internal/config/) | 环境与账号配置 |
+| [`internal/service/`](internal/service/) | 登录、消息与同步逻辑 |
+
+## 参与项目
+
+[贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全报告](SECURITY.md)
+
+## 许可证
+
+项目源码和文档采用 [Mozilla Public License 2.0](LICENSE)（MPL-2.0）。第三方组件遵循各自的许可证。
+
+许可证不授予 Kerynex 名称或标志的商标权。发布衍生版本时，请清楚标明发布者，避免暗示获得官方认可。
+
+运行 `python3 scripts/package.py dist` 可在新目录生成六个平台与架构组合的候选包。每个包都包含对应的 `THIRD_PARTY_NOTICES.txt`。安装后可使用 `kerynex-cli licenses` 离线查看同一份声明。直接使用 `go build` 构建的开发版本不含此清单。

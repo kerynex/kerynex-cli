@@ -1,0 +1,101 @@
+<p align="center">
+  <img src=".github/kerynex.svg" width="88" height="88" alt="Kerynex">
+</p>
+
+<h1 align="center">Kerynex CLI</h1>
+
+<p align="center">Sign in and chat from the terminal. Switch between accounts and keep local test sessions separate from remote servers.</p>
+
+<p align="center"><a href="README.md">简体中文</a> · English</p>
+
+[Quick start](#quick-start) · [Connect to a server](#connect-to-a-server) · [Repository guide](#repository-guide) · [Contributing](CONTRIBUTING.md)
+
+## Quick start
+
+**Toolchain** · Go 1.26.2+
+
+Dependency versions are pinned in `go.mod`. To develop against sibling checkouts, create a local workspace here. If it already exists, run only the relevant `go work edit` commands. Keep workspace files untracked.
+
+```sh
+go work init .
+go work edit -replace=github.com/kerynex/kerynex-proto=../kerynex-proto
+```
+
+Run the following commands from this repository.
+
+```sh
+mkdir -p bin
+go build -o bin/kerynex-cli .
+./bin/kerynex-cli --help
+go test ./...
+```
+
+The help page verifies that the executable starts. Signing in and exchanging messages require a reachable server and gateway.
+
+## Connect to a server
+
+The default API address is `https://kerynex.codectn.com`. Run `./bin/kerynex-cli --login` to open the login screen. Sign in with your email and password. When email verification is enabled, you can also register, sign in or recover your password with an emailed code. Saved environments take precedence. To save a separate environment and select it for one session, run the following commands.
+
+```sh
+./bin/kerynex-cli env create local --server http://localhost:8080
+./bin/kerynex-cli env list
+./bin/kerynex-cli --env local --login
+```
+
+Create an environment only once. The `env use local` command persists the selection. Use `account list` to inspect registered accounts. Use HTTPS for remote servers.
+
+Append these commands or flags to `bin/kerynex-cli`.
+
+| Task | Command or flag |
+| --- | --- |
+| List accounts in a specific environment | `--env local account list` |
+| Pick an account for this session | `--account <identity>` |
+| Skip automatic sign-in | `--login` |
+
+With an existing session, the CLI retries endpoint discovery if the service is unavailable at startup. When the service returns, it reconnects and syncs missed messages.
+
+## Email and attachments
+
+When email delivery is enabled, select verification code login and enter the six digits sent to your inbox. In a conversation, use `/file <local path>` to send a file of up to 100 MiB or `/download <file ID>` to save an attachment under a new name. The status bar shows the saved path. The server selects the upload transport.
+
+If the connection drops or storage returns a rate limit or temporary gateway error, downloads restart from the beginning using the same link. The client retries up to three times during the first minute while the link has more than two seconds left. If it expires, run `/download FILE_ID` again. Retrying large files uses additional bandwidth.
+
+Uploads back off on HTTP 429. With a create-only signature, the client can also retry a lost connection or HTTP 408, 502, 503 or 504 up to three times. All retries reuse the original link and start at byte zero. The client allows at most eight retries in total, within the first minute and with more than two seconds left on the signature. A storage conflict stops the upload without confirming or sending it.
+
+## Signed-in devices
+
+From the conversation list, press `p` for your profile, then `d` for signed-in devices. Select another device with `j` or `k`, press `x`, then `y` to remove it or `n` to cancel. Press `r` to refresh or `Esc` to go back.
+
+## Local data
+
+The default configuration is `~/.kerynex/config.yaml`. Use `--config` to select another file. Account data lives under `~/.kerynex/servers/<scope>/accounts/user_<id>/`, isolated by environment name, server address and user ID. Check the active environment and server address before troubleshooting. Keep the data directory private.
+
+Signing out clears local session credentials. Cached messages, downloads and profile details can remain. To remove local data, close all CLI windows for this environment and server, then check the account keys with `kerynex-cli cache list`. Back up any downloads you want to keep.
+
+- `kerynex-cli cache clear user_123` removes one local account. Replace the example with a listed key. Omit the key to clear the current account. No other account becomes active automatically.
+- `kerynex-cli cache clear --all` removes all local accounts and logs for this environment and server. Use `kerynex-cli log clear` to remove only the logs.
+
+Clearing local data leaves the server account, other devices, server messages and files saved elsewhere intact. To revoke a device, remove it from the signed-in devices list first.
+
+## Repository guide
+
+| Path | Purpose |
+| --- | --- |
+| [`cmd/`](cmd/) | Environment, account, cache and log commands |
+| [`internal/ui/`](internal/ui/) | Terminal views and interactions |
+| [`internal/config/`](internal/config/) | Environment and account configuration |
+| [`internal/service/`](internal/service/) | Login, messaging and synchronization |
+
+## Community
+
+Project policies and issue forms are in Simplified Chinese.
+
+[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Security reporting](SECURITY.md)
+
+## License
+
+The source code and documentation are licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Third-party components retain their own licenses.
+
+The license grants no trademark rights to the Kerynex name or logo. Please identify the publisher of any derivative distribution and avoid implying official endorsement.
+
+Run `python3 scripts/package.py dist` to build six platform and architecture archives in a new directory. Each archive includes its own `THIRD_PARTY_NOTICES.txt`. After installation, run `kerynex-cli licenses` offline to read the same notices. Plain `go build` development builds omit this list.
