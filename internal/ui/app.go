@@ -78,6 +78,7 @@ type AppModel struct {
 	identityKey   string
 	ctx           context.Context
 	cancelSession context.CancelFunc
+	loggingOut    bool
 	program       *tea.Program
 
 	// Dedup: last mark-read state to avoid redundant RPCs.
@@ -203,7 +204,9 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// A modal must never swallow session termination.
 	switch event := msg.(type) {
 	case sessionExpiredMsg:
-		if m.page == pageLogin || event.session != m.ctx {
+		// Revocation can reach the socket before the logout RPC completes.
+		// Let Logout finish clearing credentials before releasing the account lock.
+		if m.loggingOut || m.page == pageLogin || event.session != m.ctx {
 			return m, nil
 		}
 		return m.endSession(true)
@@ -213,7 +216,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.endSession(false)
 	case wsErrorMsg:
-		if event.session != m.ctx {
+		if m.loggingOut || event.session != m.ctx {
 			return m, nil
 		}
 		if event.frame.GetFatal() && event.frame.GetError().GetErrorCode() == tuinet.CodeConnectionReplaced {
@@ -731,6 +734,10 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.profile, _ = m.profile.Update(msg)
 		return m, nil
 	case LogoutCmd:
+		if m.loggingOut || m.page == pageLogin {
+			return m, nil
+		}
+		m.loggingOut = true
 		return m, m.logout()
 
 	}
@@ -1092,6 +1099,7 @@ func (m AppModel) afterLogin() tea.Cmd {
 // --- Service command wrappers ---
 
 func (m AppModel) endSession(expired bool) (tea.Model, tea.Cmd) {
+	m.loggingOut = false
 	if m.cancelSession != nil {
 		m.cancelSession()
 		m.cancelSession = nil

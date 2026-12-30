@@ -12,6 +12,8 @@ import (
 	tuinet "github.com/kerynex/kerynex-cli/internal/net"
 	"github.com/kerynex/kerynex-cli/internal/service"
 	kxerr "github.com/kerynex/kerynex-proto/errors"
+	apiv1 "github.com/kerynex/kerynex-proto/gen/go/api/v1"
+	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 )
 
 func TestSessionExpiryBeforeDialogAndStaleNotification(t *testing.T) {
@@ -63,5 +65,31 @@ func TestLoginErrorText(t *testing.T) {
 	}
 	if strings.Contains(loginErrorText(errors.New("untrusted detail")), "untrusted") {
 		t.Fatal("raw error shown")
+	}
+}
+
+func TestExplicitLogoutOwnsSessionUntilRPCCompletes(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m := AppModel{page: pageProfile, ctx: ctx, cancelSession: cancel, userID: 7, width: 90, height: 24, dialog: NewDialogModel()}
+	pending, cmd := m.Update(LogoutCmd{})
+	if cmd == nil {
+		t.Fatal("logout was not started")
+	}
+	frame := &apiv1.GatewayErrorFrame{Fatal: true, Error: &sharedv1.ErrorDetail{ErrorCode: tuinet.CodeConnectionReplaced}}
+	for _, event := range []any{LogoutCmd{}, sessionExpiredMsg{session: ctx}, wsErrorMsg{session: ctx, frame: frame}, logoutSuccessMsg{session: context.Background()}} {
+		pending, cmd = pending.Update(event)
+		if cmd != nil || ctx.Err() != nil || pending.(AppModel).userID != 7 {
+			t.Fatalf("%T interrupted local logout", event)
+		}
+	}
+	next, _ := pending.Update(logoutSuccessMsg{session: ctx})
+	out := next.(AppModel)
+	if ctx.Err() == nil || out.page != pageLogin || out.loggingOut || out.login.err != "" || out.userID != 0 {
+		t.Fatal("manual logout must return to a clean sign-in screen")
+	}
+	late, _ := out.Update(sessionExpiredMsg{session: ctx})
+	if late.(AppModel).login.err != "" {
+		t.Fatal("late revocation displayed an error")
 	}
 }
