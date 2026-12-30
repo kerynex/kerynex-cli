@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -173,16 +175,12 @@ func (m *ChatModel) SetConversation(conv *store.Conversation) tea.Cmd {
 	m.stickBottom = true
 	m.updateViewport()
 
-	// If local DB has no messages but the conversation has activity,
-	// fetch recent history from the server.
-	if len(msgs) == 0 && conv.LastMessageID > 0 {
+	// A nonempty cache can still be behind the conversation watermark.
+	if conv.LastMessageID > 0 && (len(msgs) == 0 || msgs[len(msgs)-1].MessageID < conv.LastMessageID) {
 		m.loadingHistory = true
 		convID, epoch := conv.ConversationID, m.historyEpoch
-		// Use LastMessageID+1 so the server returns messages up to and
-		// including the latest one.
-		beforeID := conv.LastMessageID + 1
 		return func() tea.Msg {
-			return LoadHistoryMsg{ConversationID: convID, epoch: epoch, BeforeMsgID: beforeID}
+			return LoadHistoryMsg{ConversationID: convID, epoch: epoch}
 		}
 	}
 	return nil
@@ -295,13 +293,24 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 		if msg.ConversationID != m.conversationID || msg.epoch != m.historyEpoch || m.conversationID == 0 {
 			return m, nil
 		}
+		seen := make(map[int64]bool, len(m.messages))
+		for _, current := range m.messages {
+			seen[current.MessageID] = true
+		}
+		older := make([]*store.Message, 0, len(msg.Messages))
 		for _, sm := range msg.Messages {
+			if sm.ConversationID != m.conversationID || seen[sm.MessageID] {
+				continue
+			}
+			seen[sm.MessageID] = true
+			older = append(older, sm)
 			if err := m.db.InsertMessage(context.Background(), sm); err != nil {
 				slog.Warn("insert history message", "error", err, "msg_id", sm.MessageID)
 			}
 		}
 		m.loadingHistory = false
-		m.messages = append(msg.Messages, m.messages...)
+		m.messages = append(m.messages, older...)
+		slices.SortFunc(m.messages, func(a, b *store.Message) int { return cmp.Compare(a.MessageID, b.MessageID) })
 		m.updateViewport()
 		return m, nil
 
@@ -564,8 +573,6 @@ func messageTypeName(t int) string {
 		return "Card"
 	case 8:
 		return "Stream"
-	case 9:
-		return "MiniApp"
 	case 10:
 		return "GroupEvent"
 	case 11:

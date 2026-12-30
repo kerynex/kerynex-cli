@@ -56,7 +56,7 @@ With an existing session, the CLI retries endpoint discovery if the service is u
 
 ## Email and attachments
 
-When email delivery is enabled, select verification code login and enter the six digits sent to your inbox. In a conversation, use `/file <local path>` to send a file of up to 100 MiB or `/download <file ID>` to save an attachment under a new name. The status bar shows the saved path. The server selects the upload transport.
+When email delivery is enabled, select verification code login and enter the six digits sent to your inbox. Send images, audio and video with `/media <path>` or Markdown with `/md <text>`. The terminal shows a summary and download command for media. Use `/file` to preserve the filename. In a conversation, use `/file <local path>` to send a file of up to 100 MiB or `/download <file ID>` to save an attachment under a new name. The status bar shows the saved path. The server selects the upload transport.
 
 If the connection drops or storage returns a rate limit or temporary gateway error, downloads restart from the beginning using the same link. The client retries up to three times during the first minute while the link has more than two seconds left. If it expires, run `/download FILE_ID` again. Retrying large files uses additional bandwidth.
 

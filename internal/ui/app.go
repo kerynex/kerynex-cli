@@ -601,18 +601,8 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			var msgs []*store.Message
 			for _, env := range envelopes {
-				sm := &store.Message{
-					ConversationID: env.GetConversationId(),
-					MessageID:      env.GetMessageId(),
-					SenderID:       env.GetSenderId(),
-					MsgType:        int(env.GetBody().GetType()),
-					Content:        service.ExtractTextContent(env),
-					CreatedAt:      env.GetCreatedAt(),
-					EditedAt:       env.GetUpdatedAt(),
-					Edited:         env.GetEdited(),
-					SendState:      store.SendStateSent,
-				}
-				if sm.ConversationID != convID {
+				sm, decodeErr := service.StoredMessage(env)
+				if decodeErr != nil || sm.ConversationID != convID {
 					continue
 				}
 				msgs = append(msgs, sm)
@@ -1151,10 +1141,15 @@ func (m AppModel) sendMessage(msg SendMessageMsg) tea.Cmd {
 		var messageID int64
 		var err error
 		switch {
-		case strings.HasPrefix(msg.Text, "/file "):
+		case strings.HasPrefix(msg.Text, "/md "):
+			messageID, err = m.msgSvc.SendMarkdownMessage(m.ctx, msg.ConversationID, strings.TrimPrefix(msg.Text, "/md "))
+		case strings.HasPrefix(msg.Text, "/file "), strings.HasPrefix(msg.Text, "/media "):
+			command, path, _ := strings.Cut(msg.Text, " ")
 			var f *sharedv1.MediaFileInfo
-			f, err = m.mediaSvc.UploadFile(m.ctx, strings.TrimSpace(strings.TrimPrefix(msg.Text, "/file ")), sharedv1.MediaPurpose_MEDIA_PURPOSE_MESSAGE)
-			if err == nil {
+			f, err = m.mediaSvc.UploadFile(m.ctx, strings.TrimSpace(path), sharedv1.MediaPurpose_MEDIA_PURPOSE_MESSAGE)
+			if err == nil && command == "/media" {
+				messageID, err = m.msgSvc.SendMediaMessage(m.ctx, msg.ConversationID, f)
+			} else if err == nil {
 				messageID, err = m.msgSvc.SendFileMessage(m.ctx, msg.ConversationID, f)
 			}
 		case strings.HasPrefix(msg.Text, "/download "):

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -11,6 +13,7 @@ import (
 	"github.com/kerynex/kerynex-cli/internal/store"
 	apiv1 "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // MessageService handles message sending, history, and local message operations.
@@ -42,7 +45,41 @@ func (m *MessageService) SendFileMessage(ctx context.Context, convID int64, f *s
 	return m.sendBody(ctx, convID, &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_FILE, Content: &sharedv1.MessageBody_File{File: &sharedv1.FileContent{FileId: f.FileId, Filename: f.FileName, SizeBytes: f.Size, MimeType: f.ContentType}}})
 }
 
+func (m *MessageService) SendMarkdownMessage(ctx context.Context, convID int64, markdown string) (int64, error) {
+	return m.sendBody(ctx, convID, &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_MARKDOWN, Content: &sharedv1.MessageBody_Markdown{Markdown: &sharedv1.MarkdownContent{RawMarkdown: markdown}}})
+}
+
+// SendMediaMessage sends a playable attachment. /file always preserves the original filename.
+func (m *MessageService) SendMediaMessage(ctx context.Context, convID int64, f *sharedv1.MediaFileInfo) (int64, error) {
+	body := mediaBody(f)
+	if body == nil {
+		return m.SendFileMessage(ctx, convID, f)
+	}
+	return m.sendBody(ctx, convID, body)
+}
+
+func mediaBody(f *sharedv1.MediaFileInfo) *sharedv1.MessageBody {
+	duration := int32(min(max(f.DurationMs, 0), math.MaxInt32))
+	switch {
+	case strings.HasPrefix(f.ContentType, "image/"):
+		return &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_IMAGE, Content: &sharedv1.MessageBody_Image{Image: &sharedv1.ImageContent{
+			FileId: f.FileId, SizeBytes: f.Size, Format: f.ContentType, Width: f.Width, Height: f.Height, ThumbnailFileId: f.ThumbnailFileId}}}
+	case strings.HasPrefix(f.ContentType, "audio/"):
+		return &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_AUDIO, Content: &sharedv1.MessageBody_Audio{Audio: &sharedv1.AudioContent{
+			FileId: f.FileId, SizeBytes: f.Size, DurationMs: duration}}}
+	case strings.HasPrefix(f.ContentType, "video/"):
+		return &sharedv1.MessageBody{Type: sharedv1.MessageType_MESSAGE_TYPE_VIDEO, Content: &sharedv1.MessageBody_Video{Video: &sharedv1.VideoContent{
+			FileId: f.FileId, SizeBytes: f.Size, DurationMs: duration, Width: f.Width, Height: f.Height, ThumbnailFileId: f.ThumbnailFileId}}}
+	default:
+		return nil
+	}
+}
+
 func (m *MessageService) sendBody(ctx context.Context, convID int64, body *sharedv1.MessageBody) (int64, error) {
+	encoded, err := proto.Marshal(body)
+	if err != nil {
+		return 0, fmt.Errorf("encode outgoing message: %w", err)
+	}
 	text := ExtractTextContent(&sharedv1.MessageEnvelope{Body: body})
 	clientMsgID := time.Now().UnixNano()
 
@@ -53,6 +90,7 @@ func (m *MessageService) sendBody(ctx context.Context, convID int64, body *share
 		SenderID:        m.userID,
 		MsgType:         int(body.Type),
 		Content:         text,
+		Body:            encoded,
 		CreatedAt:       time.Now().UnixMilli(),
 		SendState:       store.SendStateSending,
 		ClientMessageID: clientMsgID,

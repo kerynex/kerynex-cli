@@ -328,13 +328,14 @@ func (s *SyncEngine) applySnUpdate(ctx context.Context, sn *sharedv1.SnUpdate) e
 	}
 }
 
-func (s *SyncEngine) handleMessageEnvelope(ctx context.Context, msg *sharedv1.MessageEnvelope) error {
+// StoredMessage preserves the same payload for live delivery and history.
+func StoredMessage(msg *sharedv1.MessageEnvelope) (*store.Message, error) {
 	var bodyBytes []byte
 	if msg.GetBody() != nil {
 		var err error
 		bodyBytes, err = proto.Marshal(msg.GetBody())
 		if err != nil {
-			return fmt.Errorf("marshal message body: %w", err)
+			return nil, fmt.Errorf("marshal message body: %w", err)
 		}
 	}
 	var replyCtxBytes []byte
@@ -342,26 +343,35 @@ func (s *SyncEngine) handleMessageEnvelope(ctx context.Context, msg *sharedv1.Me
 		var err error
 		replyCtxBytes, err = proto.Marshal(msg.GetReplyTo())
 		if err != nil {
-			return fmt.Errorf("marshal reply context: %w", err)
+			return nil, fmt.Errorf("marshal reply context: %w", err)
 		}
 	}
 
-	if err := s.db.InsertMessage(ctx, &store.Message{
-		ConversationID: msg.GetConversationId(),
-		MessageID:      msg.GetMessageId(),
-		SenderID:       msg.GetSenderId(),
-		MsgType:        int(msg.GetBody().GetType()),
-		Content:        ExtractTextContent(msg),
-		Body:           bodyBytes,
-		ReplyContext:   replyCtxBytes,
-		CreatedAt:      msg.GetCreatedAt(),
-		EditedAt:       msg.GetUpdatedAt(),
-		Edited:         msg.GetEdited(),
-		SendState:      store.SendStateSent,
-	}); err != nil {
+	return &store.Message{
+		ConversationID:  msg.GetConversationId(),
+		MessageID:       msg.GetMessageId(),
+		SenderID:        msg.GetSenderId(),
+		MsgType:         int(msg.GetBody().GetType()),
+		Content:         ExtractTextContent(msg),
+		Body:            bodyBytes,
+		ReplyContext:    replyCtxBytes,
+		ReplyToMsgID:    msg.GetReplyTo().GetMessageId(),
+		ClientMessageID: msg.GetClientMessageId(),
+		CreatedAt:       msg.GetCreatedAt(),
+		EditedAt:        msg.GetUpdatedAt(),
+		Edited:          msg.GetEdited(),
+		SendState:       store.SendStateSent,
+	}, nil
+}
+
+func (s *SyncEngine) handleMessageEnvelope(ctx context.Context, msg *sharedv1.MessageEnvelope) error {
+	row, err := StoredMessage(msg)
+	if err != nil {
+		return err
+	}
+	if err := s.db.InsertMessage(ctx, row); err != nil {
 		return fmt.Errorf("insert message %d: %w", msg.GetMessageId(), err)
 	}
-
 	if kind, groupID, _ := store.ParseConversationID(msg.GetConversationId()); kind == store.ConversationTypeGroup && groupID > 0 {
 		if err := s.db.EnsureGroupConversation(ctx, groupID); err != nil {
 			return err
@@ -618,98 +628,66 @@ func (s *SyncEngine) handleStreamingMessage(ctx context.Context, msg *sharedv1.M
 		return s.insertNonStreamMessage(ctx, msg)
 	}
 
-	stream := sc.Stream
+	if sc.Stream == nil {
+		return nil
+	}
 	convID := msg.GetConversationId()
 	msgID := msg.GetMessageId()
 
-	switch stream.GetPhase() {
-	case sharedv1.StreamPhase_STREAM_PHASE_START:
-		// Create placeholder message and track in incomplete_streams.
-		if err := s.db.InsertMessage(ctx, &store.Message{
-			ConversationID: convID,
-			MessageID:      msgID,
-			SenderID:       msg.GetSenderId(),
-			MsgType:        int(body.GetType()),
-			Content:        "",
-			CreatedAt:      msg.GetCreatedAt(),
-			SendState:      store.SendStateSent,
-		}); err != nil {
-			return fmt.Errorf("insert stream start message %d: %w", msgID, err)
+	previous, err := s.db.MessageBody(ctx, convID, msgID)
+	if err != nil {
+		return err
+	}
+	body = proto.Clone(body).(*sharedv1.MessageBody)
+	stream := body.GetStream()
+	if len(previous) != 0 {
+		var prior sharedv1.MessageBody
+		if err := proto.Unmarshal(previous, &prior); err != nil {
+			return err
 		}
-		if err := s.db.UpdateLastMessage(ctx, convID, msgID, msg.GetCreatedAt()); err != nil {
-			return fmt.Errorf("update last message for stream start: %w", err)
+		last := prior.GetStream()
+		if last == nil || last.Phase == sharedv1.StreamPhase_STREAM_PHASE_END || last.Phase == sharedv1.StreamPhase_STREAM_PHASE_ERROR {
+			return nil
 		}
-		return s.db.InsertIncompleteStream(ctx, &store.IncompleteStream{
-			ConversationID: convID,
-			MessageID:      msgID,
-			StartedAt:      time.Now().UnixMilli(),
-		})
-
-	case sharedv1.StreamPhase_STREAM_PHASE_DELTA:
-		// Append delta text using UpsertStreamMessage.
-		content := stream.GetAccumulatedText()
-		if content == "" {
-			content = stream.GetDelta()
+		if stream.Phase == sharedv1.StreamPhase_STREAM_PHASE_START || (stream.Phase == sharedv1.StreamPhase_STREAM_PHASE_DELTA && stream.Seq > 0 && stream.Seq <= last.Seq) {
+			return nil
 		}
-		bodyBytes, err := proto.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("marshal stream delta body: %w", err)
+		if stream.AccumulatedText == "" {
+			stream.AccumulatedText = last.AccumulatedText + stream.Delta
 		}
-		return s.db.UpsertStreamMessage(ctx, &store.Message{
-			ConversationID: convID,
-			MessageID:      msgID,
-			SenderID:       msg.GetSenderId(),
-			MsgType:        int(body.GetType()),
-			Content:        content,
-			Body:           bodyBytes,
-			CreatedAt:      msg.GetCreatedAt(),
-			SendState:      store.SendStateSent,
-		})
-
-	case sharedv1.StreamPhase_STREAM_PHASE_END:
-		// Persist final content and remove from incomplete_streams.
-		bodyBytes, err := proto.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("marshal stream end body: %w", err)
-		}
-		if err := s.db.UpsertStreamMessage(ctx, &store.Message{
-			ConversationID: convID,
-			MessageID:      msgID,
-			SenderID:       msg.GetSenderId(),
-			MsgType:        int(body.GetType()),
-			Content:        stream.GetAccumulatedText(),
-			Body:           bodyBytes,
-			CreatedAt:      msg.GetCreatedAt(),
-			SendState:      store.SendStateSent,
-		}); err != nil {
-			return fmt.Errorf("upsert stream end message %d: %w", msgID, err)
-		}
-		return s.db.DeleteIncompleteStream(ctx, convID, msgID)
-
-	case sharedv1.StreamPhase_STREAM_PHASE_ERROR:
-		// Mark as failed and remove from incomplete_streams.
-		bodyBytes, err := proto.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("marshal stream error body: %w", err)
-		}
-		if err := s.db.UpsertStreamMessage(ctx, &store.Message{
-			ConversationID: convID,
-			MessageID:      msgID,
-			SenderID:       msg.GetSenderId(),
-			MsgType:        int(body.GetType()),
-			Content:        stream.GetAccumulatedText(),
-			Body:           bodyBytes,
-			CreatedAt:      msg.GetCreatedAt(),
-			SendState:      store.SendStateFailed,
-		}); err != nil {
-			return fmt.Errorf("upsert stream error message %d: %w", msgID, err)
-		}
-		return s.db.DeleteIncompleteStream(ctx, convID, msgID)
-
-	default:
-		slog.Warn("sync unknown stream phase", "phase", stream.GetPhase(), "message_id", msgID)
+	} else if stream.AccumulatedText == "" {
+		stream.AccumulatedText = stream.Delta
+	}
+	stream.Delta = ""
+	terminal := stream.Phase == sharedv1.StreamPhase_STREAM_PHASE_END || stream.Phase == sharedv1.StreamPhase_STREAM_PHASE_ERROR
+	if !terminal && stream.Phase != sharedv1.StreamPhase_STREAM_PHASE_START && stream.Phase != sharedv1.StreamPhase_STREAM_PHASE_DELTA {
 		return nil
 	}
+	data, err := proto.Marshal(body)
+	if err != nil {
+		return err
+	}
+	row := &store.Message{
+		ConversationID: convID, MessageID: msgID, SenderID: msg.GetSenderId(),
+		MsgType: int(body.Type), Body: data,
+		Content:   ExtractTextContent(&sharedv1.MessageEnvelope{Body: body}),
+		CreatedAt: msg.GetCreatedAt(), SendState: store.SendStateSent,
+	}
+	if err := s.db.UpsertStreamMessage(ctx, row); err != nil {
+		return err
+	}
+	if len(previous) == 0 {
+		if err := s.db.UpdateLastMessage(ctx, convID, msgID, msg.GetCreatedAt()); err != nil {
+			return err
+		}
+	}
+	if terminal {
+		return s.db.DeleteIncompleteStream(ctx, convID, msgID)
+	}
+	if len(previous) > 0 {
+		return nil
+	}
+	return s.db.InsertIncompleteStream(ctx, &store.IncompleteStream{ConversationID: convID, MessageID: msgID, StartedAt: time.Now().UnixMilli()})
 }
 
 func (s *SyncEngine) insertNonStreamMessage(ctx context.Context, msg *sharedv1.MessageEnvelope) error {
@@ -1013,6 +991,16 @@ func (s *SyncEngine) fetchPendingRequests(ctx context.Context) error {
 // maxInt64 is used as a sentinel for "delete all messages" in a conversation.
 const maxInt64 = int64(1<<63 - 1)
 
+func attachmentLabel(label, id string, ms int32) string {
+	if ms > 0 {
+		label += fmt.Sprintf(": %ds", (int64(ms)+999)/1000)
+	}
+	if id == "" {
+		return "[" + label + "]"
+	}
+	return "[" + label + "] /download " + id
+}
+
 // ExtractTextContent extracts a human-readable text representation from a message.
 func ExtractTextContent(msg *sharedv1.MessageEnvelope) string {
 	if msg.GetBody() == nil {
@@ -1024,11 +1012,11 @@ func ExtractTextContent(msg *sharedv1.MessageEnvelope) string {
 	case *sharedv1.MessageBody_Markdown:
 		return c.Markdown.GetRawMarkdown()
 	case *sharedv1.MessageBody_Image:
-		return fmt.Sprintf("[Image: %s]", c.Image.GetFormat())
+		return attachmentLabel("Image", c.Image.GetFileId(), 0)
 	case *sharedv1.MessageBody_Audio:
-		return fmt.Sprintf("[Audio: %ds]", c.Audio.GetDurationMs()/1000)
+		return attachmentLabel("Audio", c.Audio.GetFileId(), c.Audio.GetDurationMs())
 	case *sharedv1.MessageBody_Video:
-		return fmt.Sprintf("[Video: %ds]", c.Video.GetDurationMs()/1000)
+		return attachmentLabel("Video", c.Video.GetFileId(), c.Video.GetDurationMs())
 	case *sharedv1.MessageBody_File:
 		return fmt.Sprintf("[File: %s] /download %s", c.File.GetFilename(), c.File.FileId)
 	case *sharedv1.MessageBody_Card:
@@ -1038,6 +1026,9 @@ func ExtractTextContent(msg *sharedv1.MessageEnvelope) string {
 		}
 		return fmt.Sprintf("[Card: %s]", ft)
 	case *sharedv1.MessageBody_Stream:
+		if c.Stream.GetPhase() == sharedv1.StreamPhase_STREAM_PHASE_ERROR {
+			return c.Stream.GetAccumulatedText() + " [Response interrupted]"
+		}
 		return c.Stream.GetAccumulatedText()
 	case *sharedv1.MessageBody_Group:
 		return FormatGroupEvent(c.Group)

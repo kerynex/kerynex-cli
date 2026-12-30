@@ -93,6 +93,16 @@ func (s *Store) UpdateSendState(ctx context.Context, convID, msgID int64, state 
 	return nil
 }
 
+// MessageBody returns the last received payload for a single timeline entry.
+func (s *Store) MessageBody(ctx context.Context, convID, msgID int64) ([]byte, error) {
+	var b []byte
+	err := s.db.QueryRowContext(ctx, "SELECT body FROM messages WHERE conversation_id = ? AND message_id = ?", convID, msgID).Scan(&b)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return b, err
+}
+
 // UpsertStreamMessage inserts or replaces a streaming message.
 // Used for streaming message updates (DELTA/END phases).
 func (s *Store) UpsertStreamMessage(ctx context.Context, msg *Message) error {

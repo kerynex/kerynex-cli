@@ -271,7 +271,7 @@ func fetchObject(client *http.Client, req *http.Request, dir, id string) (string
 
 // detectContentType infers MIME type from file extension.
 func detectContentType(filename string) string {
-	switch filepath.Ext(filename) {
+	switch strings.ToLower(filepath.Ext(filename)) {
 	case ".jpg", ".jpeg":
 		return "image/jpeg"
 	case ".png":
@@ -282,6 +282,14 @@ func detectContentType(filename string) string {
 		return "image/webp"
 	case ".mp4":
 		return "video/mp4"
+	case ".m4a":
+		return "audio/mp4"
+	case ".wav":
+		return "audio/wav"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
 	case ".mp3":
 		return "audio/mpeg"
 	case ".ogg":
