@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/kerynex/kerynex-cli/internal/store"
+	sharedv1 "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
 )
 
 type ChatModel struct {
@@ -148,6 +149,17 @@ func (m ChatModel) MaxMessageID() int64 {
 	return maxID
 }
 
+func (m *ChatModel) setTerminalSize(width, height int) {
+	if width <= 0 || height <= 0 {
+		return
+	}
+	h := ContentHeight(height)
+	if IsCompact(width) {
+		h += 2
+	}
+	m.SetSize(ChatWidth(width), h)
+}
+
 func (m *ChatModel) SetSize(w, h int) {
 	if w == m.width && h == m.height {
 		return
@@ -185,6 +197,9 @@ func (m *ChatModel) SetConversation(conv *store.Conversation) tea.Cmd {
 	m.input.Reset()
 	m.inputRows = 1
 	m.input.SetHeight(1)
+	if m.height > 0 {
+		m.viewport.Height = ChatContentHeight(m.height, m.inputRows)
+	}
 
 	msgs, _ := m.db.GetMessages(context.Background(), conv.ConversationID, 0, 50)
 	reverseMessages(msgs)
@@ -260,9 +275,7 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		cw := ChatWidth(msg.Width)
-		m.SetSize(cw, msg.Height-2)
-		m.updateViewport()
+		m.setTerminalSize(msg.Width, msg.Height)
 
 	case tea.KeyMsg:
 		if !m.focused {
@@ -277,6 +290,7 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 			if text != "" && m.conversationID != 0 {
 				m.input.Reset()
 				m.adjustInputHeight()
+				draft := text
 				parent := m.threadRoot
 				command, rest, _ := strings.Cut(text, " ")
 				switch command {
@@ -331,6 +345,15 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 				if m.threadRoot > 0 && (!m.threadReady || parent == m.threadRoot && !m.threadHasRoot) {
 					m.input.SetValue(text)
 					return m, notice("Select a visible reply with /reply ID text")
+				}
+				if parent > 0 {
+					for _, row := range m.messages {
+						if row.MessageID == parent && row.MsgType == int(sharedv1.MessageType_MESSAGE_TYPE_RECALLED) {
+							m.input.SetValue(draft)
+							m.adjustInputHeight()
+							return m, notice("Message recalled. Select another reply target")
+						}
+					}
 				}
 				m.stickBottom = true
 				m.updateViewport()
@@ -604,7 +627,7 @@ func (m ChatModel) renderMessages() string {
 		case store.SendStateSent:
 			// No suffix for sent messages.
 		}
-		if msg.Edited {
+		if msg.Edited && msg.MsgType != int(sharedv1.MessageType_MESSAGE_TYPE_RECALLED) {
 			suffix += " (edited)"
 		}
 

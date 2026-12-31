@@ -93,3 +93,30 @@ func TestExplicitLogoutOwnsSessionUntilRPCCompletes(t *testing.T) {
 		t.Fatal("late revocation displayed an error")
 	}
 }
+
+func TestDeletionWaitsForConfirmationAfterSocketRevocation(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		cfg := &config.Config{RootDir: t.TempDir(), ActiveEnv: "local"}
+		rpc := tuinet.NewRPCClient("", tuinet.NewTokenStore(), tuinet.RPCCallbacks{})
+		rpc.SetTokens("current", "valid")
+		panel := &safetyPanel{busy: true, deleting: true}
+		m := AppModel{ctx: ctx, cancelSession: cancel, page: pageMain, userID: 7, authSvc: service.NewAuthService(rpc, cfg), safety: panel}
+		waiting, _ := m.Update(sessionExpiredMsg{session: ctx})
+		if ctx.Err() != nil || !panel.revoked {
+			t.Fatal("socket interrupted deletion")
+		}
+		final, cmd := waiting.Update(safetyResult{session: ctx, panel: panel, deleted: deleted})
+		result := final.(AppModel)
+		if ctx.Err() == nil || rpc.GetAccessToken() != "" {
+			t.Fatal("session remained active")
+		}
+		if deleted && (result.DeletedUser() != 7 || cmd == nil) {
+			t.Fatal("missing cleanup")
+		}
+		if !deleted && (result.DeletedUser() != 0 || result.page != pageLogin) {
+			t.Fatal("unconfirmed cleanup")
+		}
+		cancel()
+	}
+}

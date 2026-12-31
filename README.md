@@ -34,6 +34,12 @@ go test ./...
 
 在会话中使用 `/thread 104` 打开消息 104 所属的话题。直接输入默认回复根消息，使用 `/reply 102 内容` 精确回复一条已加载的消息，也可输入 `/reply 102 /file ./notes.txt`。PgUp 加载更早的回复，`/back` 返回主时间线。进入会话会读到当时的末尾，单独浏览话题不会改变已读。需要支持话题的服务端。
 
+## 隐私、举报与账号注销
+
+使用支持 `SafetyService` 的服务端，登录后按 **Ctrl+G** 打开隐私面板。在面板内用 `report MSG abuse` 举报他人消息，`support 内容` 提交私密工单或申诉，`cases` 查询回复。运营人员可核查被举报的内容。请勿提交凭据。
+
+用 `share MSG AGENT` 授权自己发出的一条消息。末尾追加 `file` 允许下载附件与缩略图。核对接收方后输入 `SHARE` 确认。授权一小时，使用 `grants` 查看、`revoke ID` 撤销。外部运营方可能保留副本，已签发的链接可能仍有效。用 `delete-account` 并输入专用验证码确认永久注销，所有设备将退出登录。收到注销成功确认后，CLI 将退出并清除此服务器下该账号的本地缓存。如其他实例仍在运行，关闭后按提示执行 `cache clear` 并指定账号编号。注销后将排队清理本人消息和上传文件，其他设备、外部副本与备份可能保留数据。[私密求助与账号注销](https://kerynex.codectn.com/zh-CN/help) · [默认服务隐私政策](https://kerynex.codectn.com/zh-CN/docs/service)。
+
 ## 连接服务
 
 首次运行默认连接 `https://kerynex.codectn.com`。使用 `./bin/kerynex-cli --login` 打开登录界面。可使用邮箱和密码登录。服务开启邮件验证后，也可用邮箱验证码注册、登录或找回密码。已保存的环境优先。下面演示如何额外保存一个名为 `local` 的环境，并只在本次启动时选择它。
@@ -79,6 +85,8 @@ go test ./...
 
 清理不会注销服务端账号、撤销其他设备、删除服务器消息或清除另存到其他目录的文件。需撤销设备时请先在登录设备列表中操作。
 
+卸载前先退出登录。如需清理本地数据，请先备份下载内容，再用上面的命令清理。通过 PowerShell 的 `Get-Command kerynex-cli` 或 POSIX 终端的 `command -v kerynex-cli` 确认位置，只移除自己安装的可执行文件。若使用包管理器安装，请通过相同工具卸载。
+
 ## 源码导览
 
 | 路径 | 用途 |
@@ -109,3 +117,5 @@ gh attestation verify ./FILE --repo kerynex/kerynex-cli
 许可证不授予 Kerynex 名称或标志的商标权。发布衍生版本时，请清楚标明发布者，避免暗示获得官方认可。
 
 运行 `python3 scripts/package.py dist` 可在新目录生成六个平台与架构组合的候选包。每个包都包含对应的 `THIRD_PARTY_NOTICES.txt`。安装后可使用 `kerynex-cli licenses` 离线查看同一份声明。直接使用 `go build` 构建的开发版本不含此清单。
+
+发布打包使用 `GOWORK=off` 和锁定的模块版本。[独立的 Windows 资源生成器](scripts/winres/)将产品名称和版本写入两种 Windows 可执行文件。每段版本号范围为 0 至 65535。文件版本信息不具备 Authenticode 签名的作用。

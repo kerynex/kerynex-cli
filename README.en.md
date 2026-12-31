@@ -34,6 +34,12 @@ The help page verifies that the executable starts. Signing in and exchanging mes
 
 Use `/thread 104` to open the discussion containing message 104. Type to reply to its root or use `/reply 102 text` to target a loaded message. Try `/reply 102 /file ./notes.txt` for an attachment. PgUp fetches older replies and `/back` returns to the conversation. Opening the conversation marks its current end as read. Browsing a thread leaves that position unchanged. Requires a thread-capable server.
 
+## Privacy, reporting and account deletion
+
+With a server supporting `SafetyService`, press **Ctrl+G** after signing in. Run these inside the privacy panel. Use `report MSG abuse` to report another sender, `support TEXT` for a private request or appeal, and `cases` to check the reply. A moderator can inspect reported content. Never include credentials.
+
+Use `share MSG AGENT` for one message you wrote. Append `file` to authorize its attachment and thumbnail. Check the recipient before typing `SHARE`. Access lasts one hour. See `grants` and `revoke ID`. An external operator may retain copies. Existing signed links can remain valid. Use `delete-account` and confirm with the dedicated code to permanently remove the account and sign out every device. Once confirmed, the CLI exits and clears this account’s local cache for the current server. If another instance holds the cache lock, close it and retry `cache clear` with the specified account key. Deletion queues your messages and uploads for removal. Other devices, external copies and backups may retain data. [Private help and account deletion](https://kerynex.codectn.com/help) · [Default service privacy policy](https://kerynex.codectn.com/docs/service).
+
 ## Connect to a server
 
 The default API address is `https://kerynex.codectn.com`. Run `./bin/kerynex-cli --login` to open the login screen. Sign in with your email and password. When email verification is enabled, you can also register, sign in or recover your password with an emailed code. Saved environments take precedence. To save a separate environment and select it for one session, run the following commands.
@@ -79,6 +85,8 @@ Signing out clears local session credentials. Cached messages, downloads and pro
 
 Clearing local data leaves the server account, other devices, server messages and files saved elsewhere intact. To revoke a device, remove it from the signed-in devices list first.
 
+To uninstall, sign out first. If needed, back up downloads and clear local data before removing the executable. Use `Get-Command kerynex-cli` in PowerShell or `command -v kerynex-cli` in a POSIX shell to locate the installed copy. Remove only the executable you installed. For a package manager installation, use the same package manager to uninstall.
+
 ## Repository guide
 
 | Path | Purpose |
@@ -111,3 +119,5 @@ The source code and documentation are licensed under the [Mozilla Public License
 The license grants no trademark rights to the Kerynex name or logo. Please identify the publisher of any derivative distribution and avoid implying official endorsement.
 
 Run `python3 scripts/package.py dist` to build six platform and architecture archives in a new directory. Each archive includes its own `THIRD_PARTY_NOTICES.txt`. After installation, run `kerynex-cli licenses` offline to read the same notices. Plain `go build` development builds omit this list.
+
+Release packaging uses pinned modules with `GOWORK=off`. The isolated [Windows resource generator](scripts/winres/) embeds the product name and version in both Windows executables. Each version component must fit in 16 bits. This metadata does not provide an Authenticode signature.

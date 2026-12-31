@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/kerynex/kerynex-cli/internal/config"
@@ -37,6 +38,7 @@ const (
 
 // AppModel is the root Bubble Tea model that orchestrates all pages.
 type AppModel struct {
+	safety   *safetyPanel
 	page     appPage
 	prevPage appPage
 	width    int
@@ -79,6 +81,7 @@ type AppModel struct {
 	ctx           context.Context
 	cancelSession context.CancelFunc
 	loggingOut    bool
+	deletedUser   int32
 	program       *tea.Program
 
 	// Dedup: last mark-read state to avoid redundant RPCs.
@@ -209,7 +212,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.loggingOut || m.page == pageLogin || event.session != m.ctx {
 			return m, nil
 		}
-		return m.endSession(true)
+		return m.revokeSession()
 	case logoutSuccessMsg:
 		if event.session != m.ctx {
 			return m, nil
@@ -220,7 +223,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if event.frame.GetFatal() && event.frame.GetError().GetErrorCode() == tuinet.CodeConnectionReplaced {
-			return m.endSession(true)
+			return m.revokeSession()
 		}
 	}
 
@@ -231,6 +234,37 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if result, ok := msg.(safetyResult); ok {
+		if result.session != m.ctx || result.panel != m.safety || m.safety == nil {
+			return m, nil
+		}
+		if result.deleted {
+			m.deletedUser = m.userID
+			m.authSvc.ClearSession(m.identityKey)
+			m.Shutdown()
+			return m, tea.Quit
+		}
+		if m.safety.revoked {
+			return m.endSession(true)
+		}
+		m.safety.deleting = false
+		p := m.safety
+		p.busy = false
+		p.safetyStep = result.next
+		if p.challenge != "" {
+			p.input.EchoMode = textinput.EchoPassword
+		}
+		return m, nil
+	}
+	if k, ok := msg.(tea.KeyMsg); ok && k.String() != "ctrl+c" && k.String() != "ctrl+q" {
+		if m.safety != nil {
+			return m.safetyKey(k)
+		}
+		if !m.dialog.Visible() && m.page == pageMain && k.String() == "ctrl+g" {
+			m.safety = newSafety(m.chat)
+			return m, nil
+		}
+	}
 	// Dialog intercepts all input when visible.
 	if m.dialog.Visible() {
 		var cmd tea.Cmd
@@ -254,6 +288,10 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		// View renders a copy. Persist the scroll geometry even with sidebar focus.
+		if m.page != pageLogin && m.chat.db != nil {
+			m.chat.setTerminalSize(m.width, m.height)
+		}
 
 	case tea.KeyMsg:
 		switch msg.String() {
@@ -401,6 +439,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Drop completed forms and their password and verification bindings.
 		m.login = newLoginModel(m.login.options)
 		m.chat = NewChatModel(m.db, m.userID)
+		m.chat.setTerminalSize(m.width, m.height)
 		// Set status bar identity from account registry (best-effort before sync).
 		if acct, _ := m.cfg.ActiveAccount(); acct != nil {
 			m.statusBar.SetUser(acct.Nickname, "")
@@ -810,6 +849,9 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m AppModel) View() string {
+	if m.safety != nil {
+		return m.safety.view(m.width, m.height)
+	}
 	var page string
 
 	switch m.page {
@@ -822,7 +864,6 @@ func (m AppModel) View() string {
 		if IsCompact(m.width) {
 			// Compact mode: full-screen page switching.
 			if m.compactShowChat {
-				m.chat.SetSize(m.width, contentHeight+2)
 				page = m.chat.View()
 			} else {
 				m.sidebar.SetSize(m.width, contentHeight)
@@ -831,11 +872,9 @@ func (m AppModel) View() string {
 		} else {
 			sidebarWidth := SidebarWidth(m.width)
 			chatWidth := ChatWidth(m.width)
-			contentHeight := contentHeight
 
 			// Resize sub-models.
 			m.sidebar.SetSize(sidebarWidth, contentHeight)
-			m.chat.SetSize(chatWidth, contentHeight)
 
 			sView := lipgloss.NewStyle().
 				Width(sidebarWidth).
@@ -1115,7 +1154,20 @@ func (m AppModel) afterLogin() tea.Cmd {
 
 // --- Service command wrappers ---
 
+// DeletedUser identifies a confirmed deletion, never a generic session expiry.
+func (m AppModel) DeletedUser() int32 { return m.deletedUser }
+
+func (m AppModel) revokeSession() (tea.Model, tea.Cmd) {
+	// The socket may close before the bounded deletion request returns.
+	if m.safety != nil && m.safety.deleting {
+		m.safety.revoked = true
+		return m, nil
+	}
+	return m.endSession(true)
+}
+
 func (m AppModel) endSession(expired bool) (tea.Model, tea.Cmd) {
+	m.safety = nil
 	m.loggingOut = false
 	if m.cancelSession != nil {
 		m.cancelSession()

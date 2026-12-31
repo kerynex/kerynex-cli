@@ -236,6 +236,7 @@ func BuildHelpSections() []HelpSection {
 			Title: "Global",
 			Bindings: []HelpBinding{
 				{"Ctrl+C", "Quit application"},
+				{"Ctrl+G", "Privacy, reports and support"},
 				{"Ctrl+Q", "Quit application"},
 				{"?", "Toggle help panel"},
 				{"Esc", "Go back / close dialog"},
