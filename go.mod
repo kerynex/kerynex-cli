@@ -11,7 +11,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 	github.com/coder/websocket v1.8.14
 	github.com/google/uuid v1.6.0
-	github.com/kerynex/kerynex-proto v0.1.1
+	github.com/kerynex/kerynex-proto v0.3.0
 	github.com/lucasb-eyer/go-colorful v1.4.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/sys v0.42.0
