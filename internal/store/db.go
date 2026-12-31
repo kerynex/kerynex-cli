@@ -16,7 +16,7 @@ type Store struct {
 	db *sql.DB
 }
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 // Open creates or opens the SQLite database at dbPath, enables WAL mode,
 // and initializes a new cache.
@@ -122,6 +122,12 @@ func (s *Store) initialize(ctx context.Context) error {
 	if version == schemaVersion {
 		return nil
 	}
+	if version == 2 {
+		if _, err = tx.ExecContext(ctx, "ALTER TABLE messages ADD COLUMN thread_root_id INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 3"); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if version != 0 {
 		return fmt.Errorf("unsupported cache schema %d", version)
 	}
@@ -160,6 +166,7 @@ CREATE TABLE IF NOT EXISTS messages (
     msg_type           INTEGER NOT NULL DEFAULT 0,
     content            TEXT    NOT NULL DEFAULT '',
     body               BLOB,
+    thread_root_id     INTEGER NOT NULL DEFAULT 0,
     reply_to_msg_id    INTEGER NOT NULL DEFAULT 0,
     reply_context      BLOB,
     edited_at          INTEGER NOT NULL DEFAULT 0,

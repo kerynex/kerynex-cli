@@ -18,9 +18,10 @@ import (
 
 // MessageService handles message sending, history, and local message operations.
 type MessageService struct {
-	rpc    *net.RPCClient
-	db     *store.Store
-	userID int32
+	replyTo *int64
+	rpc     *net.RPCClient
+	db      *store.Store
+	userID  int32
 }
 
 // NewMessageService creates a MessageService with the given dependencies.
@@ -33,6 +34,26 @@ func (m *MessageService) SetDB(db *store.Store) { m.db = db }
 
 // SetUserID updates the current user ID (used when login state changes).
 func (m *MessageService) SetUserID(userID int32) { m.userID = userID }
+
+// ReplyTo binds only this send to the chosen parent, including media uploads.
+func (m MessageService) ReplyTo(id int64) *MessageService {
+	if id > 0 {
+		m.replyTo = &id
+	}
+	return &m
+}
+
+func (m *MessageService) GetThreadHistory(ctx context.Context, conv, root, before int64) (*apiv1.GetThreadHistoryResponse, error) {
+	req := &apiv1.GetThreadHistoryRequest{ConversationId: conv, ThreadRootId: root, Limit: 30}
+	if before > 0 {
+		req.Cursor = &apiv1.GetThreadHistoryRequest_BeforeMessageId{BeforeMessageId: before}
+	}
+	resp, err := m.rpc.Message.GetThreadHistory(ctx, connect.NewRequest(req))
+	if err != nil {
+		return nil, fmt.Errorf("get thread: %w", err)
+	}
+	return resp.Msg, nil
+}
 
 // SendTextMessage sends a text message with optimistic local insert.
 // Idempotency key: clientMsgID = time.Now().UnixNano().
@@ -95,14 +116,18 @@ func (m *MessageService) sendBody(ctx context.Context, convID int64, body *share
 		SendState:       store.SendStateSending,
 		ClientMessageID: clientMsgID,
 	}
+	if m.replyTo != nil {
+		localMsg.ReplyToMsgID = *m.replyTo
+	}
 	if err := m.db.InsertMessage(ctx, localMsg); err != nil {
 		slog.Warn("optimistic insert failed", "error", err, "conv_id", convID)
 	}
 
 	resp, err := m.rpc.Message.SendMessage(ctx, connect.NewRequest(&apiv1.SendMessageRequest{
-		ConversationId:  convID,
-		ClientMessageId: clientMsgID,
-		Body:            body,
+		ReplyToMessageId: m.replyTo,
+		ConversationId:   convID,
+		ClientMessageId:  clientMsgID,
+		Body:             body,
 	}))
 	if err != nil {
 		if dbErr := m.db.UpdateSendState(ctx, convID, -clientMsgID, store.SendStateFailed); dbErr != nil {
@@ -116,6 +141,7 @@ func (m *MessageService) sendBody(ctx context.Context, convID int64, body *share
 		slog.Warn("delete optimistic message", "error", err, "conv_id", convID)
 	}
 	localMsg.MessageID = resp.Msg.GetMessageId()
+	localMsg.ThreadRootID = resp.Msg.GetThreadRootId()
 	localMsg.CreatedAt = resp.Msg.GetCreatedAt()
 	localMsg.SendState = store.SendStateSent
 	if err := m.db.InsertMessage(ctx, localMsg); err != nil {

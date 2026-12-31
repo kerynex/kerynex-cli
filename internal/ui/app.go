@@ -435,6 +435,9 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Mark-read completed — refresh unread counts.
 	case markReadDoneMsg:
+		if msg.failed && m.lastMarkedConvID == msg.ConversationID && m.lastMarkedMsgID == msg.UpToMsgID {
+			m.lastMarkedConvID, m.lastMarkedMsgID = 0, 0
+		}
 		m.sidebar.Refresh()
 		m.updateUnreadCount()
 		return m, nil
@@ -594,7 +597,22 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
 			defer cancel()
-			envelopes, err := m.msgSvc.GetHistory(ctx, convID, beforeID, 30)
+			var envelopes []*sharedv1.MessageEnvelope
+			var err error
+			more := false
+			if msg.Root > 0 {
+				page, fetchErr := m.msgSvc.GetThreadHistory(ctx, convID, msg.Root, beforeID)
+				if fetchErr != nil {
+					return threadFailed{request: msg}
+				}
+				envelopes = page.Replies
+				if page.Root != nil {
+					envelopes = append(envelopes, page.Root)
+				}
+				more = page.HasMore
+			} else {
+				envelopes, err = m.msgSvc.GetHistory(ctx, convID, beforeID, 30)
+			}
 			if err != nil {
 				slog.Warn("load history failed", "error", err, "conv_id", convID)
 				return MessagesLoadedMsg{ConversationID: convID, epoch: msg.epoch}
@@ -607,8 +625,16 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				msgs = append(msgs, sm)
 			}
-			return MessagesLoadedMsg{ConversationID: convID, epoch: msg.epoch, Messages: msgs}
+			return MessagesLoadedMsg{ConversationID: convID, epoch: msg.epoch, Messages: msgs, More: more}
 		}
+
+	case threadFailed:
+		if msg.request.epoch != m.chat.historyEpoch || msg.request.ConversationID != m.chat.ConversationID() {
+			return m, nil
+		}
+		m.chat.loadingHistory = false
+		m.chat.updateViewport()
+		return m, notice("Could not load thread. Use /back to return.")
 
 	// Message history loaded.
 	case MessagesLoadedMsg:
@@ -907,6 +933,7 @@ type wsErrorMsg struct {
 	frame   *apiv1.GatewayErrorFrame
 }
 type wsWarmStartDoneMsg struct{}
+type threadFailed struct{ request LoadHistoryMsg }
 type newMessageMsg struct{ msg *store.Message }
 type logoutSuccessMsg struct{ session context.Context }
 type sessionExpiredMsg struct{ session context.Context }
@@ -1138,19 +1165,20 @@ func (m AppModel) logout() tea.Cmd {
 
 func (m AppModel) sendMessage(msg SendMessageMsg) tea.Cmd {
 	return func() tea.Msg {
+		sender := m.msgSvc.ReplyTo(msg.ReplyTo)
 		var messageID int64
 		var err error
 		switch {
 		case strings.HasPrefix(msg.Text, "/md "):
-			messageID, err = m.msgSvc.SendMarkdownMessage(m.ctx, msg.ConversationID, strings.TrimPrefix(msg.Text, "/md "))
+			messageID, err = sender.SendMarkdownMessage(m.ctx, msg.ConversationID, strings.TrimPrefix(msg.Text, "/md "))
 		case strings.HasPrefix(msg.Text, "/file "), strings.HasPrefix(msg.Text, "/media "):
 			command, path, _ := strings.Cut(msg.Text, " ")
 			var f *sharedv1.MediaFileInfo
 			f, err = m.mediaSvc.UploadFile(m.ctx, strings.TrimSpace(path), sharedv1.MediaPurpose_MEDIA_PURPOSE_MESSAGE)
 			if err == nil && command == "/media" {
-				messageID, err = m.msgSvc.SendMediaMessage(m.ctx, msg.ConversationID, f)
+				messageID, err = sender.SendMediaMessage(m.ctx, msg.ConversationID, f)
 			} else if err == nil {
-				messageID, err = m.msgSvc.SendFileMessage(m.ctx, msg.ConversationID, f)
+				messageID, err = sender.SendFileMessage(m.ctx, msg.ConversationID, f)
 			}
 		case strings.HasPrefix(msg.Text, "/download "):
 			path, downloadErr := m.mediaSvc.Download(m.ctx, strings.TrimSpace(strings.TrimPrefix(msg.Text, "/download ")))
@@ -1159,7 +1187,7 @@ func (m AppModel) sendMessage(msg SendMessageMsg) tea.Cmd {
 			}
 			return StatusTextMsg{Text: "Saved " + path}
 		default:
-			messageID, err = m.msgSvc.SendTextMessage(m.ctx, msg.ConversationID, msg.Text)
+			messageID, err = sender.SendTextMessage(m.ctx, msg.ConversationID, msg.Text)
 		}
 		if err != nil {
 			return StatusTextMsg{Text: fmt.Sprintf("Send failed: %v", err)}
@@ -1387,11 +1415,14 @@ func (m AppModel) refreshPendingRequests() tea.Cmd {
 // Skips the RPC if the same (convID, maxID) was already marked.
 func (m *AppModel) markCurrentChatRead() tea.Cmd {
 	convID := m.chat.ConversationID()
-	maxID := m.chat.MaxMessageID()
+	if m.chat.threadRoot > 0 {
+		return nil
+	}
+	maxID := max(m.chat.entryLast, m.chat.MaxMessageID())
 	if convID == 0 || maxID == 0 {
 		return nil
 	}
-	if latest := m.chat.LatestMessage(); latest != nil && latest.SenderID == m.userID {
+	if latest := m.chat.LatestMessage(); latest != nil && latest.MessageID == maxID && latest.SenderID == m.userID {
 		m.advanceReadState(convID, latest.MessageID)
 		return nil
 	}
@@ -1404,6 +1435,7 @@ func (m *AppModel) markCurrentChatRead() tea.Cmd {
 	return func() tea.Msg {
 		if err := m.msgSvc.MarkAsRead(ctx, convID, maxID); err != nil {
 			slog.Warn("mark as read failed", "error", err, "conv_id", convID)
+			return markReadDoneMsg{ConversationID: convID, UpToMsgID: maxID, failed: true}
 		}
 		return markReadDoneMsg{ConversationID: convID, UpToMsgID: maxID}
 	}
@@ -1424,6 +1456,7 @@ func (m *AppModel) advanceReadState(convID, msgID int64) {
 }
 
 type markReadDoneMsg struct {
+	failed         bool
 	ConversationID int64
 	UpToMsgID      int64
 }
