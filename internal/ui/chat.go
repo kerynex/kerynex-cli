@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,16 @@ import (
 )
 
 type ChatModel struct {
+	threadRoot       int64
+	threadMore       bool
+	threadOldest     int64
+	threadHasRoot    bool
+	threadReady      bool
+	entryRead        int64
+	returnCount      int
+	entryLast        int64
+	returnOffset     int
+	returnBottom     bool
 	conversationID   int64
 	conversationType int32 // 1=private, 2=group
 	peerUserID       int32
@@ -40,15 +51,18 @@ type ChatModel struct {
 
 // Messages used to communicate with outer app.
 type SendMessageMsg struct {
+	ReplyTo        int64
 	ConversationID int64
 	Text           string
 }
 type LoadHistoryMsg struct {
+	Root           int64
 	epoch          uint64
 	ConversationID int64
 	BeforeMsgID    int64
 }
 type MessagesLoadedMsg struct {
+	More           bool
 	ConversationID int64
 	epoch          uint64
 	Messages       []*store.Message
@@ -160,6 +174,9 @@ func (m *ChatModel) SetSize(w, h int) {
 func (m *ChatModel) SetConversation(conv *store.Conversation) tea.Cmd {
 	m.historyEpoch++
 	m.loadingHistory = false
+	m.threadRoot = 0
+	m.entryLast = conv.LastMessageID
+	m.entryRead = conv.LastReadMessageID
 	m.conversationID = conv.ConversationID
 	m.conversationType = int32(conv.ConversationType) //nolint:gosec // G115: ConversationType is 0-2, safe
 	m.peerUserID = conv.PeerUserID
@@ -174,6 +191,9 @@ func (m *ChatModel) SetConversation(conv *store.Conversation) tea.Cmd {
 	m.messages = msgs
 	m.stickBottom = true
 	m.updateViewport()
+	if conv.LastReadMessageID > 0 && conv.LastReadMessageID < conv.LastMessageID {
+		m.positionAfter(conv.LastReadMessageID)
+	}
 
 	// A nonempty cache can still be behind the conversation watermark.
 	if conv.LastMessageID > 0 && (len(msgs) == 0 || msgs[len(msgs)-1].MessageID < conv.LastMessageID) {
@@ -187,7 +207,7 @@ func (m *ChatModel) SetConversation(conv *store.Conversation) tea.Cmd {
 }
 
 func (m *ChatModel) AddMessage(msg *store.Message) {
-	if msg.ConversationID != m.conversationID {
+	if msg.ConversationID != m.conversationID || !m.inView(msg) {
 		return
 	}
 	for _, existing := range m.messages {
@@ -196,7 +216,6 @@ func (m *ChatModel) AddMessage(msg *store.Message) {
 		}
 	}
 	m.messages = append(m.messages, msg)
-	m.stickBottom = true
 	m.updateViewport()
 }
 
@@ -204,10 +223,22 @@ func (m *ChatModel) ReloadMessages() {
 	if m.conversationID == 0 {
 		return
 	}
-	msgs, _ := m.db.GetMessages(context.Background(), m.conversationID, 0, 50)
+	limit := max(50, len(m.messages))
+	if m.threadRoot > 0 {
+		if !m.threadReady {
+			return
+		}
+		msgs, err := m.db.ThreadMessages(context.Background(), m.conversationID, m.threadRoot, m.threadOldest, m.threadHasRoot)
+		if err == nil {
+			reverseMessages(msgs)
+			m.messages = msgs
+			m.updateViewport()
+		}
+		return
+	}
+	msgs, _ := m.db.GetMessages(context.Background(), m.conversationID, 0, limit)
 	reverseMessages(msgs)
 	m.messages = msgs
-	m.stickBottom = true
 	m.updateViewport()
 }
 
@@ -246,12 +277,67 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 			if text != "" && m.conversationID != 0 {
 				m.input.Reset()
 				m.adjustInputHeight()
+				parent := m.threadRoot
+				command, rest, _ := strings.Cut(text, " ")
+				switch command {
+				case "/thread", "/reply":
+					raw, body, _ := strings.Cut(strings.TrimSpace(rest), " ")
+					id, err := strconv.ParseInt(raw, 10, 64)
+					if err != nil || id <= 0 || (command == "/reply" && strings.TrimSpace(body) == "") {
+						return m, notice("Use /thread ID or /reply ID text")
+					}
+					var target *store.Message
+					for _, row := range m.messages {
+						if row.MessageID == id {
+							target = row
+							break
+						}
+					}
+					if target == nil {
+						return m, notice("Load the target message first (PgUp)")
+					}
+					if command == "/thread" {
+						root := target.ThreadRootID
+						if root == 0 {
+							if target.ReplyToMsgID != 0 {
+								return m, notice("Missing thread root. Refresh history.")
+							}
+							root = id
+						}
+						cmd := m.openThread(root)
+						return m, cmd
+					}
+					if m.threadRoot > 0 && !m.inView(target) {
+						return m, notice("Target is outside the current thread")
+					}
+					parent, text = id, strings.TrimSpace(body)
+				case "/back":
+					if m.threadRoot == 0 {
+						return m, notice("Already in the conversation")
+					}
+					m.threadRoot = 0
+					m.historyEpoch++
+					m.loadingHistory = false
+					m.stickBottom = m.returnBottom
+					rows, _ := m.db.GetMessages(context.Background(), m.conversationID, 0, max(50, m.returnCount))
+					reverseMessages(rows)
+					m.messages = rows
+					m.updateViewport()
+					if !m.stickBottom {
+						m.viewport.SetYOffset(m.returnOffset)
+					}
+					return m, nil
+				}
+				if m.threadRoot > 0 && (!m.threadReady || parent == m.threadRoot && !m.threadHasRoot) {
+					m.input.SetValue(text)
+					return m, notice("Select a visible reply with /reply ID text")
+				}
 				m.stickBottom = true
 				m.updateViewport()
 				return m, func() tea.Msg {
 					return SendMessageMsg{
 						ConversationID: m.conversationID,
-						Text:           text,
+						Text:           text, ReplyTo: parent,
 					}
 				}
 			}
@@ -260,11 +346,17 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 			m.stickBottom = false
 			m.viewport.PageUp()
 			if m.viewport.AtTop() && len(m.messages) > 0 && !m.loadingHistory {
+				if m.threadRoot > 0 && !m.threadMore {
+					return m, nil
+				}
+				oldestID := m.messages[0].MessageID
+				if oldestID == m.threadRoot && len(m.messages) > 1 {
+					oldestID = m.messages[1].MessageID
+				}
 				m.loadingHistory = true
 				m.updateViewport()
-				oldestID := m.messages[0].MessageID
 				return m, tea.Batch(m.loadingSpinner.Tick, func() tea.Msg {
-					return LoadHistoryMsg{epoch: m.historyEpoch,
+					return LoadHistoryMsg{epoch: m.historyEpoch, Root: m.threadRoot,
 						ConversationID: m.conversationID,
 						BeforeMsgID:    oldestID,
 					}
@@ -293,13 +385,29 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 		if msg.ConversationID != m.conversationID || msg.epoch != m.historyEpoch || m.conversationID == 0 {
 			return m, nil
 		}
+		m.threadMore = msg.More
+		if m.threadRoot > 0 {
+			m.threadReady = true
+			for _, row := range msg.Messages {
+				if row.ConversationID != m.conversationID {
+					continue
+				}
+				if row.MessageID == m.threadRoot {
+					m.threadHasRoot = true
+				}
+				if row.ThreadRootID == m.threadRoot && (m.threadOldest == 0 || row.MessageID < m.threadOldest) {
+					m.threadOldest = row.MessageID
+				}
+			}
+		}
+		wasEmpty := len(m.messages) == 0
 		seen := make(map[int64]bool, len(m.messages))
 		for _, current := range m.messages {
 			seen[current.MessageID] = true
 		}
 		older := make([]*store.Message, 0, len(msg.Messages))
 		for _, sm := range msg.Messages {
-			if sm.ConversationID != m.conversationID || seen[sm.MessageID] {
+			if sm.ConversationID != m.conversationID || !m.inView(sm) || seen[sm.MessageID] {
 				continue
 			}
 			seen[sm.MessageID] = true
@@ -312,6 +420,9 @@ func (m ChatModel) Update(msg tea.Msg) (ChatModel, tea.Cmd) {
 		m.messages = append(m.messages, older...)
 		slices.SortFunc(m.messages, func(a, b *store.Message) int { return cmp.Compare(a.MessageID, b.MessageID) })
 		m.updateViewport()
+		if wasEmpty && m.threadRoot == 0 && m.entryRead > 0 && m.entryLast > m.entryRead {
+			m.positionAfter(m.entryRead)
+		}
 		return m, nil
 
 	case spinner.TickMsg:
@@ -378,6 +489,11 @@ func (m ChatModel) View() string {
 
 	// Header: fetch current display name from DB.
 	convName := m.displayName()
+	if m.threadRoot > 0 {
+		convName = fmt.Sprintf("Thread #%d · %s  /reply ID text · /back", m.threadRoot, convName)
+	} else if m.width >= 54 {
+		convName += "  /thread ID · /reply ID text"
+	}
 	b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(primaryColor).Render(convName))
 	b.WriteString("\n")
 	b.WriteString(DimStyle.Render(strings.Repeat("─", m.width)))
@@ -468,6 +584,16 @@ func (m ChatModel) renderMessages() string {
 		lastTime = msg.CreatedAt
 
 		content := m.formatContent(msg)
+		if msg.MessageID > 0 {
+			prefix := fmt.Sprintf("#%d", msg.MessageID)
+			if msg.ReplyToMsgID > 0 {
+				prefix += fmt.Sprintf(" ↪ #%d", msg.ReplyToMsgID)
+				if msg.ThreadRootID > 0 && m.threadRoot == 0 && msg.ThreadRootID != msg.ReplyToMsgID {
+					prefix += fmt.Sprintf(" · thread #%d", msg.ThreadRootID)
+				}
+			}
+			content = prefix + "  " + content
+		}
 
 		var suffix string
 		switch msg.SendState {
@@ -579,5 +705,45 @@ func messageTypeName(t int) string {
 		return "Recall"
 	default:
 		return "Unknown"
+	}
+}
+
+func notice(text string) tea.Cmd {
+	return func() tea.Msg { return StatusTextMsg{Text: text} }
+}
+
+func (m ChatModel) inView(row *store.Message) bool {
+	return m.threadRoot == 0 || row.MessageID == m.threadRoot || row.ThreadRootID == m.threadRoot
+}
+
+func (m *ChatModel) openThread(root int64) tea.Cmd {
+	if m.threadRoot == 0 {
+		m.returnCount = len(m.messages)
+		m.returnOffset, m.returnBottom = m.viewport.YOffset, m.stickBottom
+	}
+	m.threadReady, m.threadHasRoot, m.threadMore, m.threadOldest = false, false, false, 0
+	m.threadRoot = root
+	m.historyEpoch++
+	m.loadingHistory, m.stickBottom = true, true
+	m.messages = nil
+	m.updateViewport()
+	request := LoadHistoryMsg{Root: root, ConversationID: m.conversationID, epoch: m.historyEpoch}
+	return func() tea.Msg { return request }
+}
+
+func (m *ChatModel) positionAfter(last int64) {
+	for i, row := range m.messages {
+		if row.MessageID <= last {
+			continue
+		}
+		m.stickBottom = false
+		offset := 0
+		if i > 0 {
+			prefix := *m
+			prefix.messages = m.messages[:i]
+			offset = strings.Count(strings.TrimRight(prefix.renderMessages(), "\n"), "\n")
+		}
+		m.viewport.SetYOffset(offset)
+		break
 	}
 }

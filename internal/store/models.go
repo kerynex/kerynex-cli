@@ -63,6 +63,7 @@ type Message struct {
 	MsgType         int    // sharedv1.MessageType enum value
 	Content         string // extracted text for search
 	Body            []byte // proto-serialized sharedv1.MessageBody
+	ThreadRootID    int64
 	ReplyToMsgID    int64  // 0 = no reply
 	ReplyContext    []byte // proto-serialized sharedv1.ReplyContext
 	EditedAt        int64  // 0 = not edited

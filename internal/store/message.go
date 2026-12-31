@@ -12,11 +12,11 @@ func (s *Store) InsertMessage(ctx context.Context, m *Message) error {
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT OR REPLACE INTO messages
 			(conversation_id, message_id, sender_id, msg_type, content, body,
-			 reply_to_msg_id, reply_context, edited_at, edited, created_at,
+			 thread_root_id, reply_to_msg_id, reply_context, edited_at, edited, created_at,
 			 send_state, client_message_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ConversationID, m.MessageID, m.SenderID, m.MsgType,
-		m.Content, m.Body, m.ReplyToMsgID, m.ReplyContext,
+		m.Content, m.Body, m.ThreadRootID, m.ReplyToMsgID, m.ReplyContext,
 		m.EditedAt, m.Edited, m.CreatedAt, m.SendState, m.ClientMessageID,
 	); err != nil {
 		return fmt.Errorf("insert message %d in conversation %d: %w", m.MessageID, m.ConversationID, err)
@@ -34,7 +34,7 @@ func (s *Store) GetMessages(ctx context.Context, convID int64, beforeID int64, l
 	if beforeID > 0 {
 		rows, err = s.db.QueryContext(ctx, `
 			SELECT conversation_id, message_id, sender_id, msg_type, content, body,
-				reply_to_msg_id, reply_context, edited_at, edited, created_at,
+				thread_root_id, reply_to_msg_id, reply_context, edited_at, edited, created_at,
 				send_state, client_message_id
 			FROM messages
 			WHERE conversation_id = ? AND message_id < ?
@@ -43,7 +43,7 @@ func (s *Store) GetMessages(ctx context.Context, convID int64, beforeID int64, l
 	} else {
 		rows, err = s.db.QueryContext(ctx, `
 			SELECT conversation_id, message_id, sender_id, msg_type, content, body,
-				reply_to_msg_id, reply_context, edited_at, edited, created_at,
+				thread_root_id, reply_to_msg_id, reply_context, edited_at, edited, created_at,
 				send_state, client_message_id
 			FROM messages
 			WHERE conversation_id = ?
@@ -109,11 +109,11 @@ func (s *Store) UpsertStreamMessage(ctx context.Context, msg *Message) error {
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT OR REPLACE INTO messages
 			(conversation_id, message_id, sender_id, msg_type, content, body,
-			 reply_to_msg_id, reply_context, edited_at, edited, created_at,
+			 thread_root_id, reply_to_msg_id, reply_context, edited_at, edited, created_at,
 			 send_state, client_message_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		msg.ConversationID, msg.MessageID, msg.SenderID, msg.MsgType,
-		msg.Content, msg.Body, msg.ReplyToMsgID, msg.ReplyContext,
+		msg.Content, msg.Body, msg.ThreadRootID, msg.ReplyToMsgID, msg.ReplyContext,
 		msg.EditedAt, msg.Edited, msg.CreatedAt, msg.SendState, msg.ClientMessageID,
 	); err != nil {
 		return fmt.Errorf("upsert stream message %d in conversation %d: %w", msg.MessageID, msg.ConversationID, err)
@@ -131,7 +131,7 @@ func scanMessages(rows interface {
 		m := &Message{}
 		if err := rows.Scan(
 			&m.ConversationID, &m.MessageID, &m.SenderID, &m.MsgType,
-			&m.Content, &m.Body, &m.ReplyToMsgID, &m.ReplyContext,
+			&m.Content, &m.Body, &m.ThreadRootID, &m.ReplyToMsgID, &m.ReplyContext,
 			&m.EditedAt, &m.Edited, &m.CreatedAt, &m.SendState, &m.ClientMessageID,
 		); err != nil {
 			return nil, err
@@ -139,4 +139,17 @@ func scanMessages(rows interface {
 		msgs = append(msgs, m)
 	}
 	return msgs, rows.Err()
+}
+
+func (s *Store) ThreadMessages(ctx context.Context, conv, root, oldest int64, includeRoot bool) ([]*Message, error) {
+	rows, err := s.db.QueryContext(ctx, `
+	SELECT conversation_id, message_id, sender_id, msg_type, content, body,
+		thread_root_id, reply_to_msg_id, reply_context, edited_at, edited, created_at, send_state, client_message_id
+	FROM messages WHERE conversation_id=? AND ((? AND message_id=?) OR (thread_root_id=? AND message_id>=?))
+	ORDER BY message_id DESC`, conv, includeRoot, root, root, oldest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanMessages(rows)
 }

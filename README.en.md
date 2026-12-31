@@ -32,6 +32,8 @@ go test ./...
 
 The help page verifies that the executable starts. Signing in and exchanging messages require a reachable server and gateway.
 
+Use `/thread 104` to open the discussion containing message 104. Type to reply to its root or use `/reply 102 text` to target a loaded message. Try `/reply 102 /file ./notes.txt` for an attachment. PgUp fetches older replies and `/back` returns to the conversation. Opening the conversation marks its current end as read. Browsing a thread leaves that position unchanged. Requires a thread-capable server.
+
 ## Connect to a server
 
 The default API address is `https://kerynex.codectn.com`. Run `./bin/kerynex-cli --login` to open the login screen. Sign in with your email and password. When email verification is enabled, you can also register, sign in or recover your password with an emailed code. Saved environments take precedence. To save a separate environment and select it for one session, run the following commands.

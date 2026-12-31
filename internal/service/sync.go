@@ -355,6 +355,7 @@ func StoredMessage(msg *sharedv1.MessageEnvelope) (*store.Message, error) {
 		Content:         ExtractTextContent(msg),
 		Body:            bodyBytes,
 		ReplyContext:    replyCtxBytes,
+		ThreadRootID:    msg.GetThreadRootId(),
 		ReplyToMsgID:    msg.GetReplyTo().GetMessageId(),
 		ClientMessageID: msg.GetClientMessageId(),
 		CreatedAt:       msg.GetCreatedAt(),
@@ -663,15 +664,11 @@ func (s *SyncEngine) handleStreamingMessage(ctx context.Context, msg *sharedv1.M
 	if !terminal && stream.Phase != sharedv1.StreamPhase_STREAM_PHASE_START && stream.Phase != sharedv1.StreamPhase_STREAM_PHASE_DELTA {
 		return nil
 	}
-	data, err := proto.Marshal(body)
+	current := proto.Clone(msg).(*sharedv1.MessageEnvelope)
+	current.Body = body
+	row, err := StoredMessage(current)
 	if err != nil {
 		return err
-	}
-	row := &store.Message{
-		ConversationID: convID, MessageID: msgID, SenderID: msg.GetSenderId(),
-		MsgType: int(body.Type), Body: data,
-		Content:   ExtractTextContent(&sharedv1.MessageEnvelope{Body: body}),
-		CreatedAt: msg.GetCreatedAt(), SendState: store.SendStateSent,
 	}
 	if err := s.db.UpsertStreamMessage(ctx, row); err != nil {
 		return err
@@ -691,24 +688,11 @@ func (s *SyncEngine) handleStreamingMessage(ctx context.Context, msg *sharedv1.M
 }
 
 func (s *SyncEngine) insertNonStreamMessage(ctx context.Context, msg *sharedv1.MessageEnvelope) error {
-	var bodyBytes []byte
-	if msg.GetBody() != nil {
-		var err error
-		bodyBytes, err = proto.Marshal(msg.GetBody())
-		if err != nil {
-			return fmt.Errorf("marshal non-stream body: %w", err)
-		}
+	row, err := StoredMessage(msg)
+	if err != nil {
+		return err
 	}
-	return s.db.InsertMessage(ctx, &store.Message{
-		ConversationID: msg.GetConversationId(),
-		MessageID:      msg.GetMessageId(),
-		SenderID:       msg.GetSenderId(),
-		MsgType:        int(msg.GetBody().GetType()),
-		Content:        ExtractTextContent(msg),
-		Body:           bodyBytes,
-		CreatedAt:      msg.GetCreatedAt(),
-		SendState:      store.SendStateSent,
-	})
+	return s.db.InsertMessage(ctx, row)
 }
 
 // RecoverIncompleteStreams checks the incomplete_streams table after reconnection
@@ -749,26 +733,11 @@ func (s *SyncEngine) RecoverIncompleteStreams(ctx context.Context) error {
 			continue
 		}
 
-		// Update local message with server-side content.
-		var bodyBytes []byte
-		if msg.GetBody() != nil {
-			bodyBytes, err = proto.Marshal(msg.GetBody())
-			if err != nil {
-				slog.Warn("sync recover stream: marshal body failed", "error", err)
-			}
+		row, err := StoredMessage(msg)
+		if err != nil {
+			return err
 		}
-
-		content := ExtractTextContent(msg)
-		if err := s.db.UpsertStreamMessage(ctx, &store.Message{
-			ConversationID: is.ConversationID,
-			MessageID:      is.MessageID,
-			SenderID:       msg.GetSenderId(),
-			MsgType:        int(msg.GetBody().GetType()),
-			Content:        content,
-			Body:           bodyBytes,
-			CreatedAt:      msg.GetCreatedAt(),
-			SendState:      store.SendStateSent,
-		}); err != nil {
+		if err := s.db.UpsertStreamMessage(ctx, row); err != nil {
 			slog.Warn("sync recover stream: upsert message failed",
 				"message_id", is.MessageID, "error", err)
 		}
