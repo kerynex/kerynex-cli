@@ -46,6 +46,7 @@ type RPCClient struct {
 	User         apiv1connect.UserServiceClient
 	Contact      apiv1connect.ContactServiceClient
 	Conversation apiv1connect.ConversationServiceClient
+	Safety       apiv1connect.SafetyServiceClient
 	Message      apiv1connect.MessageServiceClient
 	Group        apiv1connect.GroupServiceClient
 	Media        apiv1connect.MediaServiceClient
@@ -122,6 +123,7 @@ func NewRPCClient(baseURL string, tp TokenProvider, cb RPCCallbacks) *RPCClient 
 	c.User = apiv1connect.NewUserServiceClient(httpClient, baseURL, opts...)
 	c.Contact = apiv1connect.NewContactServiceClient(httpClient, baseURL, opts...)
 	c.Conversation = apiv1connect.NewConversationServiceClient(httpClient, baseURL, opts...)
+	c.Safety = apiv1connect.NewSafetyServiceClient(httpClient, baseURL, opts...)
 	c.Message = apiv1connect.NewMessageServiceClient(httpClient, baseURL, opts...)
 	c.Group = apiv1connect.NewGroupServiceClient(httpClient, baseURL, opts...)
 	c.Media = apiv1connect.NewMediaServiceClient(httpClient, baseURL, opts...)

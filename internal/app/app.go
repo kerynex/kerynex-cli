@@ -145,11 +145,22 @@ func (a *App) Run(ctx context.Context) error {
 	p := tea.NewProgram(&appModel, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	appModel.SetProgram(p)
 
-	if _, err := p.Run(); err != nil {
+	final, err := p.Run()
+	if err != nil {
 		return err
 	}
 
 	a.Shutdown()
+	if model, ok := final.(ui.AppModel); ok && model.DeletedUser() > 0 {
+		// Close the active account log and shared cache lock before the exclusive sweep.
+		_ = a.logWriter.Close()
+		_ = guard.Close()
+		key := config.IdentityKey(model.DeletedUser())
+		if err := a.cfg.ClearCache(key, false); err != nil {
+			return fmt.Errorf("account deleted; close other clients and clear local cache for %s: %w", key, err)
+		}
+		fmt.Println("Account deleted. Local account data cleared.")
+	}
 	return nil
 }
 

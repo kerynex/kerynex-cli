@@ -93,15 +93,25 @@ def notices(env):
     return '\n\n'.join(sections) + '\n'
 
 
-def notice_overlay(directory, content):
-    """Embed the same text in the executable for single-file installs and updates."""
-    source = directory / 'notices.go'
+def stage_sources(directory, content, platform, arch, version):
+    """Build a clean module with embedded notices and target-specific resources."""
+    root = directory / 'src'
+    root.mkdir()
+    for path in [Path('go.mod'), Path('go.sum'), *Path('.').glob('*.go'),
+                 *Path('cmd').rglob('*.go'), *Path('internal').rglob('*.go')]:
+        if path.name.endswith('_test.go'):
+            continue
+        (root / path.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, root / path)
     literal = json.dumps(content, ensure_ascii=False)
-    source.write_text('package cmd\nfunc init() { thirdPartyNotices = ' + literal + ' }\n', encoding='utf-8')
-    overlay = directory / 'overlay.json'
-    virtual = Path.cwd() / 'cmd' / 'notices_generated.go'
-    overlay.write_text(json.dumps({'Replace': {str(virtual): str(source)}}), encoding='utf-8')
-    return overlay
+    (root / 'cmd/notices_generated.go').write_text(
+        'package cmd\nfunc init() { thirdPartyNotices = ' + literal + ' }\n', encoding='utf-8')
+    if platform == 'windows':
+        # Go's linker needs a physical resource file. Keep it out of the working tree.
+        resource = root / f'version_windows_{arch}.syso'
+        subprocess.run(['go', 'run', '-mod=readonly', '.', arch, version, resource],
+                       cwd='scripts/winres', env=dict(os.environ, GOWORK='off'), check=True)
+    return root
 
 
 def build(root, version, base, metadata, platform, arch):
@@ -110,14 +120,14 @@ def build(root, version, base, metadata, platform, arch):
     name = 'kerynex-cli' + ('.exe' if platform == 'windows' else '')
     module = "github.com/kerynex/kerynex-cli/internal/version"
     flags = f"-s -w -X {module}.GitVersion=v{version} -X {module}.ReleasesBaseURL={metadata}"
-    env = dict(os.environ, CGO_ENABLED='0', GOOS=platform, GOARCH=arch)
+    env = dict(os.environ, GOWORK='off', CGO_ENABLED='0', GOOS=platform, GOARCH=arch)
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / name
         content = notices(env)
-        overlay = notice_overlay(Path(directory), content)
+        source = stage_sources(Path(directory), content, platform, arch, version)
         data = content.encode('utf-8')
-        subprocess.run(['go', 'build', '-overlay', overlay, '-mod=readonly', '-trimpath', '-buildvcs=false',
-                        '-ldflags', flags, '-o', binary, '.'], check=True, env=env)
+        subprocess.run(['go', 'build', '-mod=readonly', '-trimpath', '-buildvcs=false',
+                        '-ldflags', flags, '-o', binary, '.'], check=True, cwd=source, env=env)
         prefix = f'kerynex-cli-{version}-{host}-{cpu}'
         if platform == 'windows':
             target = root / (prefix + '.zip')
@@ -163,6 +173,8 @@ def main():
     if not re.fullmatch(r'(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}', args.version):
         parser.error("Use a numeric release version without the v prefix")
     base = args.assets or f'https://github.com/kerynex/kerynex-cli/releases/download/v{args.version}'
+    if any(int(part) > 65535 for part in args.version.split('.')):
+        parser.error('Windows version components must fit in 16 bits')
     for url in (base, args.metadata):
         if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._~-]+)*', url):
             parser.error('Expected an HTTPS base URL without credentials or a trailing slash')
