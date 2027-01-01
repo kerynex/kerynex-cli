@@ -90,6 +90,18 @@ Replace the example IDs. Text input preserves newlines. Use `send --json` for a 
 
 One-shot commands write JSON with decimal strings for 64-bit IDs. Errors exit nonzero with diagnostics on stderr. For a user session, start with the `sn` from `message cursor`. Watch polls every second with transient backoff. Add `--once` to drain pending pages and exit. Each JSONL record contains `sn` and optionally `message_envelope`. A cursor alone advances past filtered events. Save the last processed cursor per server, user and filter. Resume from that exclusive value. If it expires, capture a fresh cursor before rebuilding from history and reconcile by message ID and revision. Agents can use permitted message operations and receive live events through the [Go example](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent).
 
+## Track agent tasks
+
+Use the task and run from desktop. Resume after version 3 in this example. Save the last processed `version` with its task ID. Protect JSON output because it may contain draft text.
+
+```sh
+bin/kerynex-cli task get --id 42 --run 1
+bin/kerynex-cli task watch --id 42 --run 1 --after 3
+bin/kerynex-cli task result --id 42 --run 1
+```
+
+Cancel with `task cancel --id 42 --run 1 --version 3` using the version you reviewed. Conflicts print current state and exit nonzero. The CLI cannot approve actions.
+
 ## Email and attachments
 
 When email delivery is enabled, select verification code login and enter the six digits sent to your inbox. Send images, audio and video with `/media <path>` or Markdown with `/md <text>`. The terminal shows a summary and download command for media. Use `/file` to preserve the filename. In a conversation, use `/file <local path>` to send a file of up to 100 MiB or `/download <file ID>` to save an attachment under a new name. The status bar shows the saved path. The server selects the upload transport.

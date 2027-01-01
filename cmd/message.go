@@ -143,13 +143,7 @@ func (o *messageOptions) run(cmd *cobra.Command, _ []string) error {
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 	defer stop()
-	httpClient := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	auth := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
-		return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
-			r.Header().Set("Authorization", "Bearer "+token)
-			return next(ctx, r)
-		}
-	}))
+	httpClient, auth := automationTransport(token)
 	out := cmd.OutOrStdout()
 	if cmd.Name() == "watch" || cmd.Name() == "cursor" {
 		syncClient := apiv1connect.NewSyncServiceClient(httpClient, server, auth)
@@ -280,4 +274,15 @@ func writeJSON(w io.Writer, msg proto.Message) error {
 		return errors.New("cannot encode response")
 	}
 	return json.NewEncoder(w).Encode(json.RawMessage(data))
+}
+
+func automationTransport(token string) (*http.Client, connect.ClientOption) {
+	httpClient := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	auth := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
+			r.Header().Set("Authorization", "Bearer "+token)
+			return next(ctx, r)
+		}
+	}))
+	return httpClient, auth
 }

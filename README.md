@@ -90,6 +90,18 @@ bin/kerynex-cli message revoke --conversation 42 --id 101 --grant 88
 
 单次命令输出 JSON，64 位编号采用十进制字符串。失败以非零状态退出，诊断写入标准错误。用户会话可用 `message cursor` 获取当前 `sn`，再用 `watch` 每秒轮询增量，临时故障自动退避。`--once` 读完积压页后退出。每行 JSON 含 `sn`，消息行另含 `message_envelope`。只有 `sn` 的行表示已跳过无关更新。处理成功后按服务、账号及筛选条件保存最后的 `sn`，下次从该值继续。游标过期时先取新游标，再重读历史并按消息编号与版本合并。Agent 令牌只支持获准的消息操作，实时接收请使用 [Go Agent 示例](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent)。
 
+## 跟踪 Agent 任务
+
+使用桌面端显示的任务号和轮次。以下示例从第 3 版之后继续读取。将最后处理的 `version` 和任务号一起保存。请妥善保管 JSON 输出，其中可能包含草稿。
+
+```sh
+bin/kerynex-cli task get --id 42 --run 1
+bin/kerynex-cli task watch --id 42 --run 1 --after 3
+bin/kerynex-cli task result --id 42 --run 1
+```
+
+用 `task cancel --id 42 --run 1 --version 3` 停止已核对版本。冲突时返回当前状态并以非零码退出。CLI 不批准任务。
+
 ## 邮箱登录与附件
 
 服务开启邮箱验证码后，在登录界面选择验证码并输入邮箱收到的六位数字。使用 `/media 本地文件路径` 发送图片、音频或视频，使用 `/md 内容` 发送 Markdown。终端显示媒体摘要与下载命令。需要保留原文件名时使用 `/file`。聊天输入框支持 `/file 本地文件路径` 和 `/download 文件ID`。文件路径可包含空格。下载时会创建新文件，实际保存路径显示在状态栏。单文件上限 100 MiB。上传方式由服务端指定。
