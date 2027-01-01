@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"time"
@@ -73,30 +76,56 @@ func (o *taskOptions) execute(cmd *cobra.Command, _ []string) error {
 		}
 		return nil
 	}
+	return o.read(ctx, c, cmd.Name(), out, cmd.ErrOrStderr())
+}
+
+func (o *taskOptions) read(ctx context.Context, c apiv1connect.TaskServiceClient, name string, out, diag io.Writer) error {
+	allowOffset := o.run > 1
+	backoff := time.Second
 	q := &api.GetTaskRequest{TaskId: o.id, Run: o.run, AfterVersion: o.after}
 	for {
 		r, err := c.GetTask(ctx, connect.NewRequest(q))
 		if err != nil {
-			return rpcError(err)
+			if ctx.Err() != nil {
+				return nil
+			}
+			code := connect.CodeOf(err)
+			if name != "watch" || o.once || (code != connect.CodeUnavailable && code != connect.CodeDeadlineExceeded && code != connect.CodeResourceExhausted) {
+				return rpcError(err)
+			}
+			fmt.Fprintf(diag, "task stream interrupted, retrying in %s\n", backoff)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(backoff):
+			}
+			backoff = min(30*time.Second, backoff*2)
+			continue
 		}
+		backoff = time.Second
 		t := r.Msg.Task
 		if t == nil || t.TaskId != o.id || o.run > 0 && t.Run != o.run || t.Version < q.AfterVersion {
 			return errors.New("invalid snapshot or cursor")
 		}
 		finished := taskFinal(t.State)
-		if cmd.Name() != "watch" {
-			if cmd.Name() == "result" && !finished {
+		if name != "watch" {
+			if name == "result" && !finished {
 				return errors.New("run has not finished")
 			}
 			return writeJSON(out, t)
 		}
 		for _, e := range r.Msg.Events {
-			if e.TaskId != o.id || o.run > 0 && e.Run != o.run || e.Version <= q.AfterVersion || e.Version > t.Version {
+			if e == nil || e.TaskId != o.id || o.run > 0 && e.Run != o.run || e.Version <= q.AfterVersion || e.Version > t.Version {
 				return errors.New("unexpected task event")
+			}
+			// A filtered run may begin at an arbitrary task-wide version.
+			if !allowOffset && e.Version != q.AfterVersion+1 {
+				return errors.New("task version gap")
 			}
 			if err = writeJSON(out, e); err != nil {
 				return err
 			}
+			allowOffset = false
 			q.AfterVersion = e.Version
 		}
 		if r.Msg.HasMore {
@@ -104,6 +133,9 @@ func (o *taskOptions) execute(cmd *cobra.Command, _ []string) error {
 				return errors.New("missing events")
 			}
 			continue
+		}
+		if t.Version != q.AfterVersion {
+			return errors.New("incomplete task event page")
 		}
 		if o.once || finished {
 			return nil
