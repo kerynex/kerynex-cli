@@ -33,7 +33,9 @@ type messageOptions struct {
 	account                                                  string
 	conversation, id, reply, clientID, thread, before, after int64
 	limit, sn                                                int32
-	bodyJSON, once                                           bool
+	bodyJSON, once, include, confirm                         bool
+	grantID                                                  int64
+	agent                                                    int32
 }
 
 func newMessageCommand() *cobra.Command {
@@ -42,6 +44,10 @@ func newMessageCommand() *cobra.Command {
 	for _, spec := range []struct{ name, help string }{
 		{"send", "Read text or a MessageBody from stdin and send it"},
 		{"get", "Read a single visible message"},
+		{"source", "Read the visible direct source of a reply"},
+		{"grants", "List active grants for one of your messages"},
+		{"grant", "Share one of your messages for one hour (requires --confirm)"},
+		{"revoke", "Stop a matching grant; existing downloads and links may remain usable"},
 		{"history", "Read one page of conversation or thread history"},
 		{"cursor", "Print the current user sync cursor"},
 		{"watch", "Follow message events from an exclusive user cursor (JSONL)"},
@@ -63,8 +69,16 @@ func newMessageCommand() *cobra.Command {
 			f.Int64Var(&o.reply, "reply-to", 0, "direct parent ID in this conversation")
 			f.Int64Var(&o.clientID, "client-id", 0, "positive idempotency ID to reuse on retry")
 			f.BoolVar(&o.bodyJSON, "json", false, "read a protobuf JSON MessageBody instead of text")
-		case "get":
+		case "get", "source", "grants", "grant", "revoke":
 			f.Int64Var(&o.id, "id", 0, "message ID")
+			if spec.name == "grant" {
+				f.Int32Var(&o.agent, "agent", 0, "recipient agent user ID")
+				f.BoolVar(&o.include, "include-attachment", false, "allow access to the attachment and thumbnail")
+				f.BoolVar(&o.confirm, "confirm", false, "authorize this agent and its operator for one hour; external copies may persist")
+			}
+			if spec.name == "revoke" {
+				f.Int64Var(&o.grantID, "grant", 0, "grant ID for this message")
+			}
 		case "history":
 			f.Int64Var(&o.thread, "thread", 0, "thread root ID")
 			f.Int64Var(&o.before, "before", 0, "exclusive backward message cursor")
@@ -115,11 +129,12 @@ func (o *messageOptions) credentials() (string, string, error) {
 func (o *messageOptions) run(cmd *cobra.Command, _ []string) error {
 	changed := cmd.Flags().Changed
 	if (cmd.Name() != "cursor" && (cmd.Name() != "watch" || changed("conversation")) && o.conversation <= 0) ||
-		(cmd.Name() == "get" && o.id <= 0) || (cmd.Name() == "history" && (o.limit < 1 || o.limit > 200)) ||
+		(cmd.Flags().Lookup("id") != nil && o.id <= 0) || (cmd.Name() == "revoke" && o.grantID <= 0) ||
+		(cmd.Name() == "grant" && (o.agent <= 0 || !o.confirm)) || (cmd.Name() == "history" && (o.limit < 1 || o.limit > 200)) ||
 		(changed("reply-to") && o.reply <= 0) || (changed("client-id") && o.clientID <= 0) ||
 		(changed("thread") && o.thread <= 0) || (changed("before") && o.before <= 0) || o.after < 0 ||
 		(cmd.Name() == "watch" && (!changed("sn") || o.sn < 0)) {
-		return errors.New("invalid or missing ID, cursor or limit; see --help")
+		return errors.New("invalid or missing ID, confirmation, cursor or limit; see --help")
 	}
 	server, token, err := o.credentials()
 	if err != nil {
@@ -161,10 +176,31 @@ func (o *messageOptions) run(cmd *cobra.Command, _ []string) error {
 			return rpcError(e)
 		}
 		return writeJSON(out, result.Msg)
-	case "get":
+	case "grants", "grant", "revoke":
+		return o.access(ctx, cmd.Name(), messages, apiv1connect.NewSafetyServiceClient(httpClient, server, auth), out)
+	case "get", "source":
 		result, e := messages.GetMessage(ctx, connect.NewRequest(&api.GetMessageRequest{ConversationId: o.conversation, MessageId: o.id}))
 		if e != nil {
 			return rpcError(e)
+		}
+		if cmd.Name() == "source" {
+			reply := result.Msg.Message
+			source := reply.GetReplyTo().GetMessageId()
+			if reply.GetConversationId() != o.conversation || reply.GetMessageId() != o.id || source <= 0 || source >= o.id || reply.GetThreadRootId() <= 0 {
+				return errors.New("no visible source")
+			}
+			result, e = messages.GetMessage(ctx, connect.NewRequest(&api.GetMessageRequest{ConversationId: o.conversation, MessageId: source}))
+			if e != nil {
+				return rpcError(e)
+			}
+			parent := result.Msg.Message
+			root := parent.GetThreadRootId()
+			if root == 0 {
+				root = source
+			}
+			if parent.GetConversationId() != o.conversation || parent.GetMessageId() != source || parent.GetBody().GetContent() == nil || parent.GetBody().GetRecalled() != nil || parent.GetBody().GetType() == shared.MessageType_MESSAGE_TYPE_RECALLED || root != reply.GetThreadRootId() {
+				return errors.New("source unavailable")
+			}
 		}
 		return writeJSON(out, result.Msg)
 	case "history":

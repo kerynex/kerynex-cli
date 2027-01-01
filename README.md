@@ -76,6 +76,16 @@ bin/kerynex-cli message history --conversation 42 --thread 101 --after 0
 bin/kerynex-cli message watch --conversation 42 --sn 120
 ```
 
+用 `message source --conversation 42 --id 102` 按回复编号重新读取直接来源。话题根由 `thread_root_id` 标识，直接父消息由 `reply_to.message_id` 标识。引用预览不代表当前有权读取原文。来源不可见时命令失败，标准输出为空。
+
+在用户会话中，先核对自己的原消息、接收方和附件，再按需运行以下命令。编号均为示例。授权一小时，普通消息省略 `--include-attachment`。撤销需要授权列表中的 `grant_id`，不能收回已有的下载链接和副本。
+
+```sh
+bin/kerynex-cli message grant --conversation 42 --id 101 --agent 27 --confirm --include-attachment
+bin/kerynex-cli message grants --conversation 42 --id 101
+bin/kerynex-cli message revoke --conversation 42 --id 101 --grant 88
+```
+
 示例中的编号请替换为实际值。发送默认保留标准输入中的换行，`--json` 接受协议的 `MessageBody`，附件需先上传并提供文件编号。每次新发送使用不同的 `--client-id`，仅在服务端去重期限内重试同一条消息时复用。历史分页向前用最小消息编号作为 `--before`，向后用最大编号作为 `--after`。
 
 单次命令输出 JSON，64 位编号采用十进制字符串。失败以非零状态退出，诊断写入标准错误。用户会话可用 `message cursor` 获取当前 `sn`，再用 `watch` 每秒轮询增量，临时故障自动退避。`--once` 读完积压页后退出。每行 JSON 含 `sn`，消息行另含 `message_envelope`。只有 `sn` 的行表示已跳过无关更新。处理成功后按服务、账号及筛选条件保存最后的 `sn`，下次从该值继续。游标过期时先取新游标，再重读历史并按消息编号与版本合并。Agent 令牌只支持获准的消息操作，实时接收请使用 [Go Agent 示例](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent)。
