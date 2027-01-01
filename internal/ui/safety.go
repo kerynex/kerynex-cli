@@ -16,7 +16,7 @@ import (
 	api "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 )
 
-const safetyHelp = "Privacy & support   [Esc] back   [↑/↓] scroll\nreport MSG spam|abuse|fraud|unsafe|other [detail]\nshare MSG AGENT [file]  •  grants [before]  •  revoke ID\nsupport TEXT (private, no secrets)  •  cases [before]  •  delete-account"
+const safetyHelp = "Privacy & support   [Esc] back   [↑/↓] scroll\nreport MSG spam|abuse|fraud|unsafe|other [detail]\nshare MSG AGENT [file]  •  grants [before]  •  revoke ID\nsupport TEXT (private, no secrets)  •  cases [before]  •  delete-account  •  privacy"
 
 type safetyPanel struct {
 	input    textinput.Model
@@ -168,6 +168,8 @@ func safetyRequest(ctx context.Context, r *tuinet.RPCClient, conv int64, step sa
 	}
 	n := id(1)
 	switch args[0] {
+	case "privacy":
+		return safetyStep{note: "Your server can read messages. The default service processes data in mainland China, including for users abroad. Tencent Enterprise Mail delivers verification email. Agents may send shared data to external providers. For default service privacy and private help, visit https://kerynex.codectn.com/docs/service and https://kerynex.codectn.com/help. Use your own operator for other servers."}, false, nil
 	case "report":
 		if len(args) < 3 || n <= 0 || conv <= 0 {
 			return invalid()
@@ -241,7 +243,7 @@ func safetyRequest(ctx context.Context, r *tuinet.RPCClient, conv int64, step sa
 		if e != nil {
 			return done("", e)
 		}
-		return safetyStep{challenge: res.Msg.Challenge, note: "Permanently delete your profile, contacts, tasks and saved Agent preferences and sign out all devices. Deletion queues your messages and uploads for removal. Other devices, external copies and backups may retain data. Enter the 6-digit verification code to confirm or Esc to cancel."}, false, nil
+		return safetyStep{challenge: res.Msg.Challenge, note: "Permanently delete your profile, contacts, tasks and saved Agent preferences and sign out all devices. Deletion queues your messages and uploads for removal. Other devices, external copies and backups may retain data. Keep the receipt in the deletion notice to check cleanup on your service website. Enter the 6-digit verification code to confirm or Esc to cancel."}, false, nil
 	}
 	return invalid()
 }
