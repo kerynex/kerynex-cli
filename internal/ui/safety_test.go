@@ -79,3 +79,10 @@ func TestSafetyShare(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivacyNoticeWithoutRPC(t *testing.T) {
+	out, deleted, err := safetyRequest(t.Context(), nil, 0, safetyStep{}, "privacy")
+	if err != nil || deleted || !strings.Contains(out.note, "mainland China") || !strings.Contains(out.note, "/help") {
+		t.Fatal("missing default service or private support disclosure")
+	}
+}
