@@ -30,6 +30,11 @@ func (o *messageOptions) access(ctx context.Context, op string, messages apiv1co
 		if err != nil {
 			return rpcError(err)
 		}
+		g := res.Msg.GetGrant()
+		if g.GetGrantId() <= 0 || g.GetConversationId() != o.conversation || g.GetMessageId() != o.id ||
+			g.GetAgentId() != o.agent || g.GetOwnerId() != m.GetSenderId() || g.GetIncludeAttachment() != file {
+			return errors.New("unverified grant result; check active grants before retrying")
+		}
 		return writeJSON(out, res.Msg)
 	}
 	// An owner may have multiple pages of grants for other conversations.

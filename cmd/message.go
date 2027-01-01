@@ -19,6 +19,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/kerynex/kerynex-cli/internal/config"
 	"github.com/kerynex/kerynex-cli/internal/service"
+	kxerr "github.com/kerynex/kerynex-proto/errors"
 	api "github.com/kerynex/kerynex-proto/gen/go/api/v1"
 	"github.com/kerynex/kerynex-proto/gen/go/api/v1/apiv1connect"
 	shared "github.com/kerynex/kerynex-proto/gen/go/shared/v1"
@@ -267,6 +268,9 @@ func (o *messageOptions) sendRequest(in io.Reader) (*api.SendMessageRequest, err
 
 // Server text, headers and request bodies are never diagnostics.
 func rpcError(err error) error {
+	if detail := kxerr.Parse(err); detail != nil && detail.Code > 0 {
+		return fmt.Errorf("message RPC failed (%s, code %d)", connect.CodeOf(err), detail.Code)
+	}
 	return fmt.Errorf("message RPC failed (%s)", connect.CodeOf(err))
 }
 

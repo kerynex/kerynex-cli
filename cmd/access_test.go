@@ -24,14 +24,19 @@ func (c sourceClient) GetMessage(context.Context, *connect.Request[api.GetMessag
 
 type accessClient struct {
 	apiv1connect.SafetyServiceClient
-	shared  *api.GrantAgentAccessRequest
-	revoked int64
-	repeat  bool
+	shared      *api.GrantAgentAccessRequest
+	revoked     int64
+	repeat      bool
+	wrongSource bool
 }
 
 func (c *accessClient) GrantAgentAccess(_ context.Context, r *connect.Request[api.GrantAgentAccessRequest]) (*connect.Response[api.GrantAgentAccessResponse], error) {
 	c.shared = r.Msg
-	return connect.NewResponse(&api.GrantAgentAccessResponse{Grant: &api.AgentGrant{GrantId: 12}}), nil
+	g := &api.AgentGrant{GrantId: 12, OwnerId: 42, ConversationId: r.Msg.ConversationId, MessageId: r.Msg.MessageId, AgentId: r.Msg.AgentId, IncludeAttachment: r.Msg.IncludeAttachment}
+	if c.wrongSource {
+		g.MessageId++
+	}
+	return connect.NewResponse(&api.GrantAgentAccessResponse{Grant: g}), nil
 }
 
 func (c *accessClient) ListAgentGrants(_ context.Context, r *connect.Request[api.ListAgentGrantsRequest]) (*connect.Response[api.ListAgentGrantsResponse], error) {
@@ -53,7 +58,7 @@ func (c *accessClient) RevokeAgentAccess(_ context.Context, r *connect.Request[a
 
 func TestGrantRequiresExactSourceAndConsent(t *testing.T) {
 	o := messageOptions{conversation: 7, id: 4, agent: 12, confirm: true}
-	m := &shared.MessageEnvelope{ConversationId: 7, MessageId: 4, Body: &shared.MessageBody{Type: shared.MessageType_MESSAGE_TYPE_FILE, Content: &shared.MessageBody_File{File: &shared.FileContent{FileId: "selected"}}}}
+	m := &shared.MessageEnvelope{SenderId: 42, ConversationId: 7, MessageId: 4, Body: &shared.MessageBody{Type: shared.MessageType_MESSAGE_TYPE_FILE, Content: &shared.MessageBody_File{File: &shared.FileContent{FileId: "selected"}}}}
 	c := new(accessClient)
 	run := func(ok bool) {
 		t.Helper()
@@ -73,6 +78,11 @@ func TestGrantRequiresExactSourceAndConsent(t *testing.T) {
 	run(true)
 	if !c.shared.IncludeAttachment || c.shared.AgentId != 12 || c.shared.TtlSeconds != 3600 || c.shared.MessageId != 4 || c.shared.ConversationId != 7 {
 		t.Fatal("wrong scope")
+	}
+	c.wrongSource = true
+	var out bytes.Buffer
+	if o.access(t.Context(), "grant", sourceClient{message: m}, c, &out) == nil || out.Len() != 0 {
+		t.Fatal("unverified consent returned to the caller")
 	}
 }
 

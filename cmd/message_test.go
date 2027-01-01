@@ -32,6 +32,18 @@ func (messageServer) GetMessage(_ context.Context, r *connect.Request[api.GetMes
 	return nil, connect.NewError(connect.CodePermissionDenied, errors.New(r.Header().Get("Authorization")))
 }
 
+func TestRPCErrorExposesOnlyCodes(t *testing.T) {
+	e := connect.NewError(connect.CodePermissionDenied, errors.New("private"))
+	d, err := connect.NewErrorDetail(&shared.ErrorDetail{ErrorCode: 9103, ErrorName: "private", Metadata: map[string]string{"note": "private"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.AddDetail(d)
+	if got := rpcError(e).Error(); !strings.Contains(got, "9103") || strings.Contains(got, "private") {
+		t.Fatal("wrong or unsafe error diagnostic")
+	}
+}
+
 func TestHeadless(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle(apiv1connect.NewMessageServiceHandler(messageServer{}))
