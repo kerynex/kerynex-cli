@@ -62,6 +62,24 @@ Append these commands or flags to `bin/kerynex-cli`.
 
 With an existing session, the CLI retries endpoint discovery if the service is unavailable at startup. When the service returns, it reconnects and syncs missed messages.
 
+## Headless messaging
+
+Use the active session or add `--account user_123` after a subcommand. Commands only read the saved access token. Sign in again in the terminal UI when it expires. Alternatively, inject both `KERYNEX_SERVER` and `KERYNEX_TOKEN` without account or config flags. Use HTTPS for remote servers and keep credentials off the command line.
+
+```sh
+bin/kerynex-cli message cursor
+printf '%s' 'hello' | bin/kerynex-cli message send --conversation 42 --client-id 701
+bin/kerynex-cli message get --conversation 42 --id 101
+bin/kerynex-cli message history --conversation 42 --limit 20 --before 101
+printf '%s' 'reply' | bin/kerynex-cli message send --conversation 42 --reply-to 101
+bin/kerynex-cli message history --conversation 42 --thread 101 --after 0
+bin/kerynex-cli message watch --conversation 42 --sn 120
+```
+
+Replace the example IDs. Text input preserves newlines. Use `send --json` for a protobuf JSON `MessageBody`, including IDs of previously uploaded files. Choose a fresh `--client-id` per send and reuse it only for the same retry within the server deduplication window. Page backward with the minimum returned message ID as `--before`, or forward with the maximum as `--after`.
+
+One-shot commands write JSON with decimal strings for 64-bit IDs. Errors exit nonzero with diagnostics on stderr. For a user session, start with the `sn` from `message cursor`. Watch polls every second with transient backoff. Add `--once` to drain pending pages and exit. Each JSONL record contains `sn` and optionally `message_envelope`. A cursor alone advances past filtered events. Save the last processed cursor per server, user and filter. Resume from that exclusive value. If it expires, capture a fresh cursor before rebuilding from history and reconcile by message ID and revision. Agents can use permitted message operations and receive live events through the [Go example](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent).
+
 ## Email and attachments
 
 When email delivery is enabled, select verification code login and enter the six digits sent to your inbox. Send images, audio and video with `/media <path>` or Markdown with `/md <text>`. The terminal shows a summary and download command for media. Use `/file` to preserve the filename. In a conversation, use `/file <local path>` to send a file of up to 100 MiB or `/download <file ID>` to save an attachment under a new name. The status bar shows the saved path. The server selects the upload transport.

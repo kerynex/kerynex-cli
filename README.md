@@ -62,6 +62,24 @@ go test ./...
 
 已有登录会话时，如果启动时服务暂不可用，客户端会自动重试获取连接地址。服务恢复后会重新连接并同步离线期间的消息。
 
+## 无交互收发
+
+默认只读当前账号的登录凭据。可在子命令后指定 `--account user_123`。命令不会轮换刷新令牌，登录过期后请在终端界面重新登录。自动化环境也可同时注入 `KERYNEX_SERVER` 和 `KERYNEX_TOKEN`，不能与账号或配置参数混用。远端使用 HTTPS，凭据不要写在命令行中。
+
+```sh
+bin/kerynex-cli message cursor
+printf '%s' 'hello' | bin/kerynex-cli message send --conversation 42 --client-id 701
+bin/kerynex-cli message get --conversation 42 --id 101
+bin/kerynex-cli message history --conversation 42 --limit 20 --before 101
+printf '%s' 'reply' | bin/kerynex-cli message send --conversation 42 --reply-to 101
+bin/kerynex-cli message history --conversation 42 --thread 101 --after 0
+bin/kerynex-cli message watch --conversation 42 --sn 120
+```
+
+示例中的编号请替换为实际值。发送默认保留标准输入中的换行，`--json` 接受协议的 `MessageBody`，附件需先上传并提供文件编号。每次新发送使用不同的 `--client-id`，仅在服务端去重期限内重试同一条消息时复用。历史分页向前用最小消息编号作为 `--before`，向后用最大编号作为 `--after`。
+
+单次命令输出 JSON，64 位编号采用十进制字符串。失败以非零状态退出，诊断写入标准错误。用户会话可用 `message cursor` 获取当前 `sn`，再用 `watch` 每秒轮询增量，临时故障自动退避。`--once` 读完积压页后退出。每行 JSON 含 `sn`，消息行另含 `message_envelope`。只有 `sn` 的行表示已跳过无关更新。处理成功后按服务、账号及筛选条件保存最后的 `sn`，下次从该值继续。游标过期时先取新游标，再重读历史并按消息编号与版本合并。Agent 令牌只支持获准的消息操作，实时接收请使用 [Go Agent 示例](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent)。
+
 ## 邮箱登录与附件
 
 服务开启邮箱验证码后，在登录界面选择验证码并输入邮箱收到的六位数字。使用 `/media 本地文件路径` 发送图片、音频或视频，使用 `/md 内容` 发送 Markdown。终端显示媒体摘要与下载命令。需要保留原文件名时使用 `/file`。聊天输入框支持 `/file 本地文件路径` 和 `/download 文件ID`。文件路径可包含空格。下载时会创建新文件，实际保存路径显示在状态栏。单文件上限 100 MiB。上传方式由服务端指定。

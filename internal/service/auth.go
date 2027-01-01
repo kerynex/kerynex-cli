@@ -85,6 +85,19 @@ type savedTokens struct {
 	UserID       int32  `json:"user_id"`
 }
 
+// SavedAccessToken reads a single session without rotating the TUI's refresh token.
+func SavedAccessToken(cfg *config.Config) (string, error) {
+	active, err := cfg.ActiveAccount()
+	if err != nil || active == nil || active.UserID <= 0 || active.Identity != config.IdentityKey(active.UserID) {
+		return "", fmt.Errorf("no active account")
+	}
+	t, err := (&AuthService{cfg: cfg}).loadTokens(active.Identity)
+	if err != nil || t.UserID != active.UserID || t.AccessToken == "" {
+		return "", fmt.Errorf("no matching access token")
+	}
+	return t.AccessToken, nil
+}
+
 // TryAutoLogin loads saved tokens from the active account, sets them on the
 // RPC client, and validates by calling GetProfile. If the token is expired it
 // attempts a refresh. Returns (userID, identityKey, error).
