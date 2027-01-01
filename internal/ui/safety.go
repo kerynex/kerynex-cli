@@ -241,7 +241,7 @@ func safetyRequest(ctx context.Context, r *tuinet.RPCClient, conv int64, step sa
 		if e != nil {
 			return done("", e)
 		}
-		return safetyStep{challenge: res.Msg.Challenge, note: "Permanently delete your profile and sign out all devices. Deletion queues your messages and uploads for removal. Other devices, external copies and backups may retain data. Enter the 6-digit verification code to confirm or Esc to cancel."}, false, nil
+		return safetyStep{challenge: res.Msg.Challenge, note: "Permanently delete your profile, contacts, tasks and saved Agent preferences and sign out all devices. Deletion queues your messages and uploads for removal. Other devices, external copies and backups may retain data. Enter the 6-digit verification code to confirm or Esc to cancel."}, false, nil
 	}
 	return invalid()
 }
