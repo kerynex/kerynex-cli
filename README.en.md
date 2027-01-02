@@ -92,7 +92,7 @@ One-shot commands write JSON with decimal strings for 64-bit IDs. Errors exit no
 
 ## Typing and receipts
 
-On development builds with activity support, the TUI shares typing only on edits. One tick means a private message reached a peer device. Two mean the peer confirmed the conversation position. Use `/readers 104` for group readers and `/readers 104 800` to continue after user ID 800.
+With client and server v0.4.0 or later, the TUI shares typing only on edits. One tick means a private message reached a peer device. Two mean the peer confirmed the conversation position. Use `/readers 104` for group readers and `/readers 104 800` to continue after user ID 800.
 
 Scripts never infer human typing or reading. Explicitly confirm exact private deliveries after saving them. Confirm a read position only on foreground entry. Use a dedicated login device for online hints and refresh receipt snapshots on reconnect.
 
