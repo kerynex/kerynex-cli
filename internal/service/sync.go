@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,9 +20,11 @@ import (
 // It handles cold start (full sync), warm start (incremental), real-time
 // updates via WebSocket, and streaming message disconnect recovery.
 type SyncEngine struct {
-	rpc    *net.RPCClient
-	db     *store.Store
-	userID int32
+	deliveryMu sync.Mutex
+	deliveries map[int64][]int64
+	rpc        *net.RPCClient
+	db         *store.Store
+	userID     int32
 
 	mu              sync.Mutex
 	catchUpInFlight bool
@@ -42,7 +45,12 @@ func NewSyncEngine(rpc *net.RPCClient, db *store.Store) *SyncEngine {
 func (s *SyncEngine) SetDB(db *store.Store) { s.db = db }
 
 // SetUserID sets the current user ID for conversation ID computation.
-func (s *SyncEngine) SetUserID(userID int32) { s.userID = userID }
+func (s *SyncEngine) SetUserID(userID int32) {
+	s.deliveryMu.Lock()
+	defer s.deliveryMu.Unlock()
+	s.deliveries = nil
+	s.userID = userID
+}
 
 // Start chooses cold start or warm start based on local state.
 // localSN == 0 → cold start; localSN > 0 → warm start.
@@ -372,6 +380,9 @@ func (s *SyncEngine) handleMessageEnvelope(ctx context.Context, msg *sharedv1.Me
 	}
 	if err := s.db.InsertMessage(ctx, row); err != nil {
 		return fmt.Errorf("insert message %d: %w", msg.GetMessageId(), err)
+	}
+	if msg.ConversationId>>32 != 0 && msg.SenderId != s.userID && s.rpc != nil && s.rpc.Activity != nil {
+		s.queueDelivery(msg.ConversationId, msg.MessageId)
 	}
 	if kind, groupID, _ := store.ParseConversationID(msg.GetConversationId()); kind == store.ConversationTypeGroup && groupID > 0 {
 		if err := s.db.EnsureGroupConversation(ctx, groupID); err != nil {
@@ -1042,4 +1053,37 @@ func FormatGroupEvent(gc *sharedv1.GroupContent) string {
 	default:
 		return "[Group event]"
 	}
+}
+
+// Flush only successfully stored private IDs. Batch catch-up without delaying the UI.
+func (s *SyncEngine) queueDelivery(conv, mid int64) {
+	s.deliveryMu.Lock()
+	defer s.deliveryMu.Unlock()
+	if s.deliveries == nil {
+		s.deliveries = map[int64][]int64{}
+	}
+	s.deliveries[conv] = append(s.deliveries[conv], mid)
+	if len(s.deliveries[conv]) != 1 {
+		return
+	}
+	uid := s.userID
+	time.AfterFunc(200*time.Millisecond, func() {
+		s.deliveryMu.Lock()
+		if uid != s.userID {
+			s.deliveryMu.Unlock()
+			return
+		}
+		ids := s.deliveries[conv]
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+		delete(s.deliveries, conv)
+		s.deliveryMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		for len(ids) > 0 {
+			n := min(len(ids), 50)
+			_, _ = s.rpc.Activity.ConfirmActivity(ctx, connect.NewRequest(&apiv1.ConfirmActivityRequest{ConversationId: conv, DeliveredIds: ids[:n]}))
+			ids = ids[n:]
+		}
+	})
 }

@@ -142,7 +142,7 @@ func (a *App) Run(ctx context.Context) error {
 		appModel.SkipAutoLogin = true
 	}
 
-	p := tea.NewProgram(&appModel, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(&appModel, tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseCellMotion())
 	appModel.SetProgram(p)
 
 	final, err := p.Run()

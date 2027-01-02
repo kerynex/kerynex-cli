@@ -85,6 +85,7 @@ type AppModel struct {
 	program       *tea.Program
 
 	// Dedup: last mark-read state to avoid redundant RPCs.
+	activity         tuiActivity
 	lastMarkedConvID int64
 	lastMarkedMsgID  int64
 
@@ -177,7 +178,7 @@ func (m AppModel) tryAutoLogin() tea.Cmd {
 	}
 }
 
-func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m AppModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	// --- UTF-16 surrogate pair reassembly (Windows emoji input) ---
@@ -446,7 +447,8 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.page = pageMain
 		m.ctx, m.cancelSession = context.WithCancel(context.Background())
-		return m, m.afterLogin()
+		m.activity = tuiActivity{}
+		return m, tea.Batch(m.afterLogin(), activityTick(m.ctx))
 
 	case LoginErrorMsg:
 		m.login.SetError(loginErrorText(msg.Err))
@@ -1467,7 +1469,7 @@ func (m AppModel) refreshPendingRequests() tea.Cmd {
 // Skips the RPC if the same (convID, maxID) was already marked.
 func (m *AppModel) markCurrentChatRead() tea.Cmd {
 	convID := m.chat.ConversationID()
-	if m.chat.threadRoot > 0 {
+	if m.activity.blurred || m.chat.threadRoot > 0 {
 		return nil
 	}
 	maxID := max(m.chat.entryLast, m.chat.MaxMessageID())
