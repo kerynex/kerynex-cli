@@ -90,6 +90,20 @@ bin/kerynex-cli message revoke --conversation 42 --id 101 --grant 88
 
 单次命令输出 JSON，64 位编号采用十进制字符串。失败以非零状态退出，诊断写入标准错误。用户会话可用 `message cursor` 获取当前 `sn`，再用 `watch` 每秒轮询增量，临时故障自动退避。`--once` 读完积压页后退出。每行 JSON 含 `sn`，消息行另含 `message_envelope`。只有 `sn` 的行表示已跳过无关更新。处理成功后按服务、账号及筛选条件保存最后的 `sn`，下次从该值继续。游标过期时先取新游标，再重读历史并按消息编号与版本合并。Agent 令牌只支持获准的消息操作，实时接收请使用 [Go Agent 示例](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent)。
 
+## 输入状态与回执
+
+在支持活动协议的开发版本中，TUI 只在编辑时分享输入状态。私聊单勾表示对端设备确认收到，双勾表示对方确认了会话位置。群聊显示人数，输入 `/readers 104` 查看名单，输入 `/readers 104 800` 从用户 ID 800 之后继续。
+
+脚本默认不报告真人输入和已读。收到并保存一条私聊消息后可显式确认送达。仅在前台打开时确认会话位置。使用独立的登录设备订阅在线事件，重连后重新查询回执。
+
+```sh
+kerynex-cli activity confirm --chat 8589934593 --ids 10
+kerynex-cli activity confirm --chat 8589934593 --through 10
+kerynex-cli activity receipts --chat 42 --ids 104 --readers 104
+kerynex-cli activity settings --typing=false --read=false
+kerynex-cli activity watch --chat 42 --device "$KERYNEX_DEVICE"
+```
+
 ## 跟踪 Agent 任务
 
 使用桌面端显示的任务号和轮次。以下示例从第 3 版之后继续读取。将最后处理的 `version` 和任务号一起保存。请妥善保管 JSON 输出，其中可能包含草稿。

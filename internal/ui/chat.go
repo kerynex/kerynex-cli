@@ -21,6 +21,8 @@ import (
 )
 
 type ChatModel struct {
+	typingLabel      string
+	receipts         map[int64]string
 	threadRoot       int64
 	threadMore       bool
 	threadOldest     int64
@@ -512,6 +514,9 @@ func (m ChatModel) View() string {
 
 	// Header: fetch current display name from DB.
 	convName := m.displayName()
+	if m.typingLabel != "" {
+		convName += " · " + m.typingLabel
+	}
 	if m.threadRoot > 0 {
 		convName = fmt.Sprintf("Thread #%d · %s  /reply ID text · /back", m.threadRoot, convName)
 	} else if m.width >= 54 {
@@ -625,7 +630,9 @@ func (m ChatModel) renderMessages() string {
 		case store.SendStateFailed:
 			suffix += " ✗"
 		case store.SendStateSent:
-			// No suffix for sent messages.
+			if isSelf {
+				suffix += m.receipts[msg.MessageID]
+			}
 		}
 		if msg.Edited && msg.MsgType != int(sharedv1.MessageType_MESSAGE_TYPE_RECALLED) {
 			suffix += " (edited)"

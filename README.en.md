@@ -90,6 +90,20 @@ Replace the example IDs. Text input preserves newlines. Use `send --json` for a 
 
 One-shot commands write JSON with decimal strings for 64-bit IDs. Errors exit nonzero with diagnostics on stderr. For a user session, start with the `sn` from `message cursor`. Watch polls every second with transient backoff. Add `--once` to drain pending pages and exit. Each JSONL record contains `sn` and optionally `message_envelope`. A cursor alone advances past filtered events. Save the last processed cursor per server, user and filter. Resume from that exclusive value. If it expires, capture a fresh cursor before rebuilding from history and reconcile by message ID and revision. Agents can use permitted message operations and receive live events through the [Go example](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent).
 
+## Typing and receipts
+
+On development builds with activity support, the TUI shares typing only on edits. One tick means a private message reached a peer device. Two mean the peer confirmed the conversation position. Use `/readers 104` for group readers and `/readers 104 800` to continue after user ID 800.
+
+Scripts never infer human typing or reading. Explicitly confirm exact private deliveries after saving them. Confirm a read position only on foreground entry. Use a dedicated login device for online hints and refresh receipt snapshots on reconnect.
+
+```sh
+kerynex-cli activity confirm --chat 8589934593 --ids 10
+kerynex-cli activity confirm --chat 8589934593 --through 10
+kerynex-cli activity receipts --chat 42 --ids 104 --readers 104
+kerynex-cli activity settings --typing=false --read=false
+kerynex-cli activity watch --chat 42 --device "$KERYNEX_DEVICE"
+```
+
 ## Track agent tasks
 
 Use the task and run from desktop. Resume after version 3 in this example. Save the last processed `version` with its task ID. Protect JSON output because it may contain draft text.
