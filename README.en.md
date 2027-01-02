@@ -90,6 +90,24 @@ Replace the example IDs. Text input preserves newlines. Use `send --json` for a 
 
 One-shot commands write JSON with decimal strings for 64-bit IDs. Errors exit nonzero with diagnostics on stderr. For a user session, start with the `sn` from `message cursor`. Watch polls every second with transient backoff. Add `--once` to drain pending pages and exit. Each JSONL record contains `sn` and optionally `message_envelope`. A cursor alone advances past filtered events. Save the last processed cursor per server, user and filter. Resume from that exclusive value. If it expires, capture a fresh cursor before rebuilding from history and reconcile by message ID and revision. Agents can use permitted message operations and receive live events through the [Go example](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent).
 
+## Message tools and device sync
+
+```sh
+bin/kerynex-cli workspace find --chat 42 --view mentions --sender 7
+bin/kerynex-cli workspace mark --chat 42 --id 101 --kind saved
+bin/kerynex-cli workspace forward --chat 42 --to 88 --ids 101,102 --batch 8001 --merge
+bin/kerynex-cli workspace state --chat 42
+printf '%s' 'draft' | bin/kerynex-cli workspace state --chat 42 --anchor 101 --save --version 0
+printf '%s' 'build,review' | bin/kerynex-cli workspace settings --keywords
+bin/kerynex-cli workspace presence --user 7
+```
+
+Use `find --view` with saved, pin, later, mentions, inbox, threads, media, image, video, audio or file. Time bounds are Unix milliseconds, inclusive for `--from` and exclusive for `--until`. In one chat, pass a nonzero `next_before_id` to `--before`. Global text search scans up to 100 messages in each of 12 recent chats. Use `--remove` to clear a personal mark. The inbox skips muted chats. Use `message send --mention ID` to create a structured mention.
+
+Forward up to 20 text or Markdown messages from one chat as plain text. Omit `--merge` to send them separately. Reserve 20 consecutive client IDs per batch and reuse the exact arguments on retries. Draft sync uses plain text. Read the current version before writing. Empty input clears the draft. Specify `--thread` for a topic. Presence sharing defaults to off. Use `workspace settings --share-presence` to share with mutual contacts or `--share-presence=false` to stop sharing.
+
+Owners can use `workspace admin --group ID --user ID`. Owners and admins can rotate a 24-hour invite with `workspace invite --group ID`, or add `--remove` to revoke it. Keep links private and pass them to `workspace join` via stdin.
+
 ## Typing and receipts
 
 With client and server v0.4.0 or later, the TUI shares typing only on edits. One tick means a private message reached a peer device. Two mean the peer confirmed the conversation position. Use `/readers 104` for group readers and `/readers 104 800` to continue after user ID 800.

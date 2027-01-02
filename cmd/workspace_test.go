@@ -11,6 +11,8 @@ func TestWorkspaceRejectsAmbiguousInput(t *testing.T) {
 	t.Setenv("KERYNEX_TOKEN", "test")
 	for _, args := range [][]string{
 		{"find", "--thread", "8"},
+		{"find", "--from", "200", "--until", "100"},
+		{"find", "--before", "21"},
 		{"revisions"},
 		{"forget", "--chat", "21", "--agent", "8"},
 		{"remember", "--chat", "21", "--agent", "8", "private-content"},

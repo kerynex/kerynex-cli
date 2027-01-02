@@ -31,6 +31,7 @@ import (
 func init() { rootCmd.AddCommand(newMessageCommand()) }
 
 type messageOptions struct {
+	mention                                                  int32
 	account                                                  string
 	conversation, id, reply, clientID, thread, before, after int64
 	limit, sn                                                int32
@@ -69,6 +70,7 @@ func newMessageCommand() *cobra.Command {
 		case "send":
 			f.Int64Var(&o.reply, "reply-to", 0, "direct parent ID in this conversation")
 			f.Int64Var(&o.clientID, "client-id", 0, "positive idempotency ID to reuse on retry")
+			f.Int32Var(&o.mention, "mention", 0, "prepend a member or agent mention by ID")
 			f.BoolVar(&o.bodyJSON, "json", false, "read a protobuf JSON MessageBody instead of text")
 		case "get", "source", "grants", "grant", "revoke":
 			f.Int64Var(&o.id, "id", 0, "message ID")
@@ -245,6 +247,15 @@ func (o *messageOptions) sendRequest(in io.Reader) (*api.SendMessageRequest, err
 	} else {
 		body.Type = shared.MessageType_MESSAGE_TYPE_TEXT
 		body.Content = &shared.MessageBody_Text{Text: &shared.TextContent{Text: string(data)}}
+	}
+	if o.mention < 0 || o.mention > 0 && o.bodyJSON {
+		return nil, errors.New("mention requires plain text and a positive ID")
+	}
+	if o.mention > 0 {
+		label := fmt.Sprintf("@%d", o.mention)
+		value := body.GetText()
+		value.Text = label + " " + value.Text
+		value.Entities = []*shared.MessageEntity{{Type: shared.MessageEntityType_MESSAGE_ENTITY_TYPE_MENTION, Length: int32(len(label)), Data: &shared.MessageEntity_Mention{Mention: &shared.MentionEntity{UserId: o.mention}}}}
 	}
 	if o.clientID == 0 {
 		id, err := rand.Int(rand.Reader, big.NewInt(1<<63-1))

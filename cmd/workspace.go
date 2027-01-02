@@ -20,12 +20,17 @@ func newWorkspaceCommand() *cobra.Command {
 	var account string
 	var chat, task, thread, version int64
 	var agent, sender int32
-	var query string
+	var query, view string
+	var from, until, before int64
+	registerChatTools(root, &account)
 	var files, unread bool
 	root.PersistentFlags().StringVar(&account, "account", "", "saved account")
 	run := func(c *cobra.Command, _ []string) error {
 		if c.Name() == "find" && (thread < 0 || chat < 0 || sender < 0 || thread > 0 && chat == 0) {
 			return errors.New("use positive IDs and include --chat with --thread")
+		}
+		if c.Name() == "find" && (from < 0 || until < 0 || until != 0 && until <= from || before < 0 || before != 0 && chat == 0) {
+			return errors.New("use a valid time window and include --chat with --before")
 		}
 		if c.Name() == "revisions" && task <= 0 {
 			return errors.New("provide a positive task --id")
@@ -40,7 +45,7 @@ func newWorkspaceCommand() *cobra.Command {
 		out := c.OutOrStdout()
 		switch c.Name() {
 		case "find":
-			res, e := w.FindSources(ctx, connect.NewRequest(&api.FindSourcesRequest{ConversationId: chat, Query: query, SenderId: sender, ThreadRootId: thread, FilesOnly: files, UnreadOnly: unread}))
+			res, e := w.FindSources(ctx, connect.NewRequest(&api.FindSourcesRequest{ConversationId: chat, Query: query, View: view, FromAt: from, UntilAt: until, BeforeId: before, SenderId: sender, ThreadRootId: thread, FilesOnly: files, UnreadOnly: unread}))
 			if e != nil {
 				return rpcError(e)
 			}
@@ -100,6 +105,10 @@ func newWorkspaceCommand() *cobra.Command {
 		}
 		switch name {
 		case "find":
+			f.StringVar(&view, "view", "", "saved, pin, later, media, image, video, audio, file, mentions, inbox or threads")
+			f.Int64Var(&from, "from", 0, "inclusive Unix milliseconds")
+			f.Int64Var(&until, "until", 0, "exclusive Unix milliseconds")
+			f.Int64Var(&before, "before", 0, "next_before_id for this chat")
 			f.Int32Var(&sender, "sender", 0, "sender ID")
 			f.Int64Var(&thread, "thread", 0, "root ID within --chat")
 			f.StringVar(&query, "query", "", "text or filename")

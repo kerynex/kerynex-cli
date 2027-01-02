@@ -90,6 +90,24 @@ bin/kerynex-cli message revoke --conversation 42 --id 101 --grant 88
 
 单次命令输出 JSON，64 位编号采用十进制字符串。失败以非零状态退出，诊断写入标准错误。用户会话可用 `message cursor` 获取当前 `sn`，再用 `watch` 每秒轮询增量，临时故障自动退避。`--once` 读完积压页后退出。每行 JSON 含 `sn`，消息行另含 `message_envelope`。只有 `sn` 的行表示已跳过无关更新。处理成功后按服务、账号及筛选条件保存最后的 `sn`，下次从该值继续。游标过期时先取新游标，再重读历史并按消息编号与版本合并。Agent 令牌只支持获准的消息操作，实时接收请使用 [Go Agent 示例](https://github.com/kerynex/kerynex-x/tree/main/examples/scoped-agent)。
 
+## 消息整理与跨设备同步
+
+```sh
+bin/kerynex-cli workspace find --chat 42 --view mentions --sender 7
+bin/kerynex-cli workspace mark --chat 42 --id 101 --kind saved
+bin/kerynex-cli workspace forward --chat 42 --to 88 --ids 101,102 --batch 8001 --merge
+bin/kerynex-cli workspace state --chat 42
+printf '%s' 'draft' | bin/kerynex-cli workspace state --chat 42 --anchor 101 --save --version 0
+printf '%s' 'build,review' | bin/kerynex-cli workspace settings --keywords
+bin/kerynex-cli workspace presence --user 7
+```
+
+`find` 支持 `saved / pin / later / mentions / inbox / threads / media / image / video / audio / file`。用毫秒时间戳 `--from` 和 `--until` 指定左闭右开区间。单会话用返回的非零 `next_before_id` 作为 `--before` 继续。跨会话检索限最近 12 个会话，每个最多扫描 100 条。个人标记用 `--remove` 取消。通知中心跳过免打扰会话，`message send --mention ID` 添加真实提及。
+
+转发最多选同一会话的 20 条文本或 Markdown，输出纯文本。省略 `--merge` 逐条发送。为每批预留 20 个连续客户端编号，重试同一批时复用参数。草稿仅同步纯文本，先读取版本，提交空输入清空。话题加 `--thread`。在线状态默认关闭，`workspace settings --share-presence` 仅向双向联系人开启，传 `--share-presence=false` 关闭。
+
+群主用 `workspace admin --group ID --user ID` 设置管理员。群主或管理员用 `workspace invite --group ID` 生成 24 小时邀请链接，追加 `--remove` 撤销。请妥善保管链接，仅通过标准输入传给 `workspace join`，避免写入命令历史。
+
 ## 输入状态与回执
 
 客户端和服务端均使用 v0.4.0 或更高版本时，TUI 只在编辑时分享输入状态。私聊单勾表示对端设备确认收到，双勾表示对方确认了会话位置。群聊显示人数，输入 `/readers 104` 查看名单，输入 `/readers 104 800` 从用户 ID 800 之后继续。

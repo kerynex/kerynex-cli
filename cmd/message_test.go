@@ -136,3 +136,40 @@ func TestWatchReconnect(t *testing.T) {
 		}
 	}
 }
+
+func TestMentionTargetsOnlySelectedIdentity(t *testing.T) {
+	o := messageOptions{mention: 39, conversation: 102}
+	q, err := o.sendRequest(strings.NewReader("same label @39"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := q.Body.GetText()
+	if body.Text != "@39 same label @39" || len(body.Entities) != 1 || body.Entities[0].Offset != 0 || body.Entities[0].Length != 3 || body.Entities[0].GetMention().UserId != 39 {
+		t.Fatal("wrong mention range or target")
+	}
+}
+
+type stopAfterOne struct {
+	bytes.Buffer
+	written bool
+}
+
+func (w *stopAfterOne) Write(p []byte) (int, error) {
+	if w.written {
+		return 0, errors.New("connection closed")
+	}
+	w.written = true
+	return w.Buffer.Write(p)
+}
+
+func TestWatchResumeAfterPartialWrite(t *testing.T) {
+	var o messageOptions
+	page := &api.GetDifferenceResponse{Sn: 2, Updates: []*shared.SnUpdate{event(1, 5), event(2, 5)}}
+	if err := o.consume(page, new(stopAfterOne)); err == nil || o.sn != 1 {
+		t.Fatal("advanced past failed output")
+	}
+	var retry bytes.Buffer
+	if err := o.consume(page, &retry); err != nil || o.sn != 2 || strings.Count(retry.String(), "\n") != 1 {
+		t.Fatal("duplicate after replay")
+	}
+}
