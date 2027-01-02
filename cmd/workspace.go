@@ -23,6 +23,7 @@ func newWorkspaceCommand() *cobra.Command {
 	var query, view string
 	var from, until, before int64
 	registerChatTools(root, &account)
+	root.AddCommand(followCommand(&account), publishFollowCommand(&account))
 	var files, unread bool
 	root.PersistentFlags().StringVar(&account, "account", "", "saved account")
 	run := func(c *cobra.Command, _ []string) error {

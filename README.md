@@ -191,3 +191,9 @@ gh attestation verify ./FILE --repo kerynex/kerynex-cli
 运行 `python3 scripts/package.py dist` 可在新目录生成六个平台与架构组合的候选包。每个包都包含对应的 `THIRD_PARTY_NOTICES.txt`。安装后可使用 `kerynex-cli licenses` 离线查看同一份声明。直接使用 `go build` 构建的开发版本不含此清单。
 
 发布打包使用 `GOWORK=off` 和锁定的模块版本。[独立的 Windows 资源生成器](scripts/winres/)将产品名称和版本写入两种 Windows 可执行文件。每段版本号范围为 0 至 65535。文件版本信息不具备 Authenticode 签名的作用。
+
+## 个人跟进
+
+`workspace follow create --chat 42 --id 101 --due 2030-06-10T09:30:00+08:00` 创建个人提醒。脚本为每个操作设置独立的 `--request UUID`，断线重试复用原值及全部参数。使用 `workspace follow list --view inbox` 查看提醒，按返回的 `next_before_id` 传入 `--before`，直至游标为空。改期、完成、重开、删除和委托均需提供来源及列表中的 `--version`，改期传 `--due none` 清除时间。
+
+委托前核对已有授权，使用 `workspace follow delegate --chat 42 --id 101 --version 3 --grant 9 --confirm`。Android 批准并执行后用 `task get --id 9` 核对内容和版本。仅当确定要以本人身份公开给会话成员时，才执行 `workspace publish --chat 42 --id 101 --version 4 --task 9 --task-version 6 --confirm`。以上编号仅为示例。

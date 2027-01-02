@@ -193,3 +193,9 @@ The license grants no trademark rights to the Kerynex name or logo. Please ident
 Run `python3 scripts/package.py dist` to build six platform and architecture archives in a new directory. Each archive includes its own `THIRD_PARTY_NOTICES.txt`. After installation, run `kerynex-cli licenses` offline to read the same notices. Plain `go build` development builds omit this list.
 
 Release packaging uses pinned modules with `GOWORK=off`. The isolated [Windows resource generator](scripts/winres/) embeds the product name and version in both Windows executables. Each version component must fit in 16 bits. This metadata does not provide an Authenticode signature.
+
+## Personal follow-ups
+
+Run `workspace follow create --chat 42 --id 101 --due 2030-06-10T09:30:00+08:00` to schedule a reminder. Scripts should choose a distinct `--request UUID` per operation and reuse it with identical arguments on retries. Read `workspace follow list --view inbox` using the returned `next_before_id` as `--before` until no cursor remains. Edits require the source IDs and current `--version`. Reschedule with `--due none` to clear the time.
+
+Inspect the grant before `workspace follow delegate --chat 42 --id 101 --version 3 --grant 9 --confirm`. After Android approval and task completion, inspect the content and version with `task get --id 9`. Only run `workspace publish --chat 42 --id 101 --version 4 --task 9 --task-version 6 --confirm` to reply as yourself to everyone in the conversation. Replace all sample IDs and versions.
