@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"time"
 
 	"connectrpc.com/connect"
@@ -29,7 +30,8 @@ func (o *messageOptions) watch(ctx context.Context, syncClient apiv1connect.Sync
 				if o.once {
 					return rpcError(err)
 				}
-				delay = retry
+				// Spread reconnects after an outage without shortening the initial backoff.
+				delay = min(30*time.Second, retry+rand.N(retry/4))
 				retry = min(30*time.Second, retry*2)
 				fmt.Fprintf(diag, "message sync interrupted; retrying in %s\n", delay)
 			default:
